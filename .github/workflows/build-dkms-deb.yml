@@ -11,6 +11,8 @@ jobs:
   build:
     runs-on: ubuntu-24.04          # GitHub 只有 Ubuntu 宿主；编译全在容器内
     container: debian:trixie
+    env:
+      DEBIAN_FRONTEND: noninteractive
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -23,8 +25,10 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            git make curl xz-utils ca-certificates
+            git make curl xz-utils ca-certificates python3
       - uses: actions/checkout@v4
+      - name: 允许容器内 root 访问工作区 git（否则包版本会变成 gitnogit）
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: 探测并安装新世界交叉工具链（版本不固定）
         if: matrix.world == 'new'
         run: |
@@ -56,6 +60,8 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     container: debian:trixie      # 与 build 同一环境，宿主不参与
+    env:
+      DEBIAN_FRONTEND: noninteractive
     timeout-minutes: 15
     steps:
       - name: 安装 gh（Debian 源）
