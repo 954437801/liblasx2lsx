@@ -6,9 +6,16 @@
 #   new -> deb 架构 loong64      old -> deb 架构 loongarch64
 # 注意：uname -m 在新旧世界都返回 loongarch64，不能用来判断世界。
 # ---------------------------------------------------------------------------
+# 新世界交叉编译器由 tools/cross_toolchain.sh 探测（取本机最高可用版本），不写死版本号：
+#   gcc/as 模式从高到低找 loongarch64-linux-gnu-gcc-<N>（N∈[13,20]），取不到才回落 gcc-14
+NEW_GCC        := $(shell tools/cross_toolchain.sh gcc 2>/dev/null)
+NEW_AS_BIN     := $(shell tools/cross_toolchain.sh as 2>/dev/null)
+NEW_CC_FALLBACK := loongarch64-linux-gnu-gcc-14
+NEW_AS_FALLBACK := loongarch64-linux-gnu-as
+
 ifeq ($(shell uname -m),x86_64)
-  DEFAULT_CC      := loongarch64-linux-gnu-gcc-14
-  DEFAULT_AS      := loongarch64-linux-gnu-as
+  DEFAULT_CC      := $(or $(NEW_GCC),$(NEW_CC_FALLBACK))
+  DEFAULT_AS      := $(or $(NEW_AS_BIN),$(NEW_AS_FALLBACK))
   DEFAULT_WCFLAGS := -DCONFIG_LOONGARCH_NEW_WORLD -DFRECIPE -mfrecipe -Wno-array-bounds
   DEB_ARCH        ?= loong64
   HOST_X86        := 1
@@ -30,8 +37,9 @@ AS = $(DEFAULT_AS)
 WORLD_CFLAGS = $(DEFAULT_WCFLAGS)
 
 # 交叉工具链（只有 -new/-old 目标使用；旧世界 gcc8 缺失时按需下载）
-NEW_CC  ?= loongarch64-linux-gnu-gcc-14
-NEW_AS  ?= loongarch64-linux-gnu-as
+# 新世界编译器同样走探测，命令行 make NEW_CC=... 仍可覆盖
+NEW_CC  ?= $(or $(NEW_GCC),$(NEW_CC_FALLBACK))
+NEW_AS  ?= $(or $(NEW_AS_BIN),$(NEW_AS_FALLBACK))
 GCC8_DIR ?= $(CURDIR)/.toolchain/gcc8-loongarch64
 GCC8_CC  := $(GCC8_DIR)/bin/loongarch64-linux-gnu-gcc
 GCC8_AS  := $(GCC8_DIR)/bin/loongarch64-linux-gnu-as
