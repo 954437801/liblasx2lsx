@@ -810,4 +810,98 @@ coverage: clean-coverage
 	@echo "=== Generating coverage report ==="
 	$(MAKE) coverage-report
 
-.PHONY: all release debug profile cross clean clean-all deb deb-new deb-old deb-dkms deb-dkms-new deb-dkms-old deb-version kmod-rt kmod kmod-tests test test-native test-loop test-block build-random-tests test-single test-single-native test-random-compare test-boundary test-verbose verify-coverage gen_boundary boundary-data unittest-loop test-usedef-batch coverage clean-coverage coverage-report
+# ---------------------------------------------------------------------------
+# 程序级单指令探针：-nostdlib 静态、零 libc 依赖，目标机为 musl + lasx2lsx.ko
+#   make probes                          交叉编译出 build/probes/probe_*
+#   make test-probes                     本机跑一遍（本机需有 LASX 硬件或 qemu）
+#   make test-probes-hdc HDC_TARGET=ip:port   下发到目标机跑
+# ---------------------------------------------------------------------------
+PROBE_CC ?= $(if $(HOST_X86),$(or $(NEW_GCC),loongarch64-linux-gnu-gcc-14),gcc)
+PROBE_CFLAGS = -nostdlib -static -O1 -Itests/probes -Wl,-e,_start -Wl,--build-id=none -march=loongarch64 -mabi=lp64d
+PROBE_DEPS = tests/probes/probe_common.h tests/probes/probe_data.h
+PROBE_DEPS_C = tests/probes/probe_c.h tests/probes/probe_thread.h tests/probes/probe_signal.h tests/probes/src/vec/replay_seeds.h
+PROBE_CFLAGS_C = $(PROBE_CFLAGS) -ffreestanding -fno-builtin -fno-tree-vectorize -fno-stack-protector -fno-asynchronous-unwind-tables -fno-math-errno
+PROBE_SRC_ONE   = $(wildcard tests/probes/src/one/*.S)
+PROBE_SRC_TWO   = $(wildcard tests/probes/src/two/*.S)
+PROBE_SRC_THREE = $(wildcard tests/probes/src/three/*.S)
+PROBE_SRC_VEC   = $(wildcard tests/probes/src/vec/*.c)
+PROBE_BIN_ONE   = $(patsubst tests/probes/src/one/%.S,build/probes/one_%,$(PROBE_SRC_ONE))
+PROBE_BIN_TWO   = $(patsubst tests/probes/src/two/%.S,build/probes/two_%,$(PROBE_SRC_TWO))
+PROBE_BIN_THREE = $(patsubst tests/probes/src/three/%.S,build/probes/three_%,$(PROBE_SRC_THREE))
+PROBE_BIN_VEC   = $(patsubst tests/probes/src/vec/%.c,build/probes/vec_%,$(PROBE_SRC_VEC))
+
+probes: probes-one probes-two probes-three probes-vec probes-dso
+
+probes-one: $(PROBE_BIN_ONE)
+probes-two: $(PROBE_BIN_TWO)
+probes-three: $(PROBE_BIN_THREE)
+probes-vec: $(PROBE_BIN_VEC)
+
+build/probes/one_%: tests/probes/src/one/%.S $(PROBE_DEPS)
+	@mkdir -p build/probes
+	$(PROBE_CC) $(PROBE_CFLAGS) -o $@ $<
+
+build/probes/two_%: tests/probes/src/two/%.S $(PROBE_DEPS)
+	@mkdir -p build/probes
+	$(PROBE_CC) $(PROBE_CFLAGS) -o $@ $<
+
+build/probes/three_%: tests/probes/src/three/%.S $(PROBE_DEPS)
+	@mkdir -p build/probes
+	$(PROBE_CC) $(PROBE_CFLAGS) -o $@ $<
+
+build/probes/vec_%: tests/probes/src/vec/%.c $(PROBE_DEPS_C)
+	@mkdir -p build/probes
+	$(PROBE_CC) $(PROBE_CFLAGS_C) -o $@ $<
+
+# 动态链接探针（musl ldso / 共享库 PC 窗口盲区）：主程序动态链接
+# vec_libtrio.so，三连在 .so 内执行（trap PC 落 0x7f... 映射，同现场
+# libffmpeg.so）。不走 -nostdlib/-static（需 crt/ldso），其余选项同静态版。
+DSO_BIN = build/probes/vec_dso_trio
+DSO_LIB = build/probes/vec_libtrio.so
+
+probes-dso: $(DSO_BIN) build/probes/vec_pthread_trio build/probes/vec_fault_loop
+
+$(DSO_LIB): tests/probes/src/dso/libtrio.c
+	@mkdir -p build/probes
+	$(PROBE_CC) -O1 -fPIC -shared -ffreestanding -fno-builtin -fno-tree-vectorize -fno-stack-protector -march=loongarch64 -mabi=lp64d -o $@ $<
+
+$(DSO_BIN): tests/probes/src/dso/dso_trio.c $(DSO_LIB) $(PROBE_DEPS_C)
+	$(PROBE_CC) -O1 -Itests/probes -ffreestanding -fno-builtin -fno-tree-vectorize -fno-stack-protector -fno-asynchronous-unwind-tables -fno-math-errno -march=loongarch64 -mabi=lp64d -o $@ $< -Lbuild/probes -l:vec_libtrio.so -Wl,-rpath,'$$ORIGIN'
+
+# 真实 pthread_create 多线程三连（glibc 版；musl 版见 musl 工具链脚本）
+# 覆盖 musl/glibc 差异面「pthread_create clone flags / TLS 设置」
+build/probes/vec_pthread_trio: tests/probes/src/dso/pthread_trio.c $(PROBE_DEPS_C)
+	@mkdir -p build/probes
+	$(PROBE_CC) -O1 -Itests/probes -pthread -ffreestanding -fno-builtin -fno-tree-vectorize -fno-stack-protector -fno-asynchronous-unwind-tables -fno-math-errno -march=loongarch64 -mabi=lp64d -o $@ $<
+
+build/probes/vec_fault_loop: tests/probes/src/vec_fault_loop.c
+	@mkdir -p build/probes
+	$(PROBE_CC) -O1 -Itests/probes -o $@ $<
+
+# musl 变体（开源鸿蒙现场验收）：需 musl 交叉工具链（musl-gcc，其后端
+# gcc 需在 PATH）。产物 *_musl 与 glibc 版同目录，run_probes.sh 按通道
+# 自动选择：--hdc 现场用 musl 版，本机/ssh 用 glibc 版。
+MUSL_GCC ?= musl-gcc
+
+probes-musl: build/probes/vec_dso_trio_musl build/probes/vec_pthread_trio_musl build/probes/vec_fault_loop_musl
+
+build/probes/vec_libtrio_musl.so: tests/probes/src/dso/libtrio.c
+	@mkdir -p build/probes
+	$(MUSL_GCC) -O1 -fPIC -shared -ffreestanding -fno-builtin -fno-tree-vectorize -fno-stack-protector -march=loongarch64 -mabi=lp64d -o $@ $<
+
+build/probes/vec_dso_trio_musl: tests/probes/src/dso/dso_trio.c build/probes/vec_libtrio_musl.so $(PROBE_DEPS_C)
+	$(MUSL_GCC) -O1 -Itests/probes -ffreestanding -fno-builtin -fno-tree-vectorize -fno-stack-protector -fno-asynchronous-unwind-tables -fno-math-errno -march=loongarch64 -mabi=lp64d -o $@ $< -Lbuild/probes -l:vec_libtrio_musl.so -Wl,-rpath,'$$ORIGIN'
+
+build/probes/vec_pthread_trio_musl: tests/probes/src/dso/pthread_trio.c $(PROBE_DEPS_C)
+	$(MUSL_GCC) -O1 -Itests/probes -pthread -ffreestanding -fno-builtin -fno-tree-vectorize -fno-stack-protector -fno-asynchronous-unwind-tables -fno-math-errno -march=loongarch64 -mabi=lp64d -o $@ $<
+
+build/probes/vec_fault_loop_musl: tests/probes/src/vec_fault_loop.c
+	$(MUSL_GCC) -O1 -static -Itests/probes -o $@ $<
+
+test-probes: probes
+	tests/probes/run_probes.sh
+
+test-probes-hdc: probes
+	tests/probes/run_probes.sh --hdc "$(HDC_TARGET)"
+
+.PHONY: all release debug profile cross clean clean-all deb deb-new deb-old deb-dkms deb-dkms-new deb-dkms-old deb-version kmod-rt kmod kmod-tests test test-native test-loop test-block build-random-tests test-single test-single-native test-random-compare test-boundary test-verbose verify-coverage gen_boundary boundary-data unittest-loop test-usedef-batch coverage clean-coverage coverage-report probes probes-one probes-two probes-three probes-vec probes-dso probes-musl test-probes test-probes-hdc
