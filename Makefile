@@ -646,7 +646,7 @@ clean:
 	$(MAKE) -C kmod/tests clean
 	rm -f kmod/dkms.conf
 	rm -rf debian/pkg debian/pkg-dkms
-	rm -rf $(OHOS_PATCH_STAGE) $(OHOS_PATCH_TAR) $(OHOS_PATCH_SUM)
+	rm -rf $(OHOS_PATCH_STAGE) $(OHOS_PATCH_TAR)
 
 clean-all: clean
 	rm -f $(RANDOM_TEST_DIR)
@@ -953,7 +953,6 @@ ohos-tree-check:
 OHOS_PATCH_TPL := $(CURDIR)/ohos/patch/lasx2lsx
 OHOS_PATCH_STAGE := $(CURDIR)/build/ohos-patch
 OHOS_PATCH_TAR := $(CURDIR)/liblasx2lsx-ohos-patch_$(DEB_VERSION).tar.gz
-OHOS_PATCH_SUM := $(OHOS_PATCH_TAR:.tar.gz=.sha256)
 
 ohos-patch-tar: kmod-rt
 	rm -rf $(OHOS_PATCH_STAGE)
@@ -962,7 +961,6 @@ ohos-patch-tar: kmod-rt
 	chmod 0755 $(OHOS_PATCH_STAGE)/lasx2lsx/apply_lasx2lsx.sh
 	for f in $(OHOS_SYNC_FILES); do cp -f kmod/$$f $(OHOS_PATCH_STAGE)/lasx2lsx/src/; done
 	tar -C $(OHOS_PATCH_STAGE) -czf $(OHOS_PATCH_TAR) lasx2lsx
-	cd $(CURDIR) && sha256sum $(notdir $(OHOS_PATCH_TAR)) > $(OHOS_PATCH_SUM)
 	$(MAKE) --no-print-directory check-ohos-patch
 	@echo "OHOS 板级补丁 tar: $(OHOS_PATCH_TAR)"
 

@@ -83,7 +83,6 @@ debian/pkg-dkms/
 
 # OpenHarmony 板级补丁分发产物
 liblasx2lsx-ohos-patch_*.tar.gz
-liblasx2lsx-ohos-patch_*.sha256
 build/ohos-patch/
 
 # Kernel module (kmod) build artifacts
