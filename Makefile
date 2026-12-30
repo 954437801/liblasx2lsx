@@ -628,6 +628,7 @@ clean:
 	$(MAKE) -C kmod/tests clean
 	rm -f kmod/dkms.conf
 	rm -rf debian/pkg debian/pkg-dkms
+	rm -rf $(OHOS_PATCH_STAGE) $(OHOS_PATCH_TAR) $(OHOS_PATCH_SUM)
 
 clean-all: clean
 	rm -f $(RANDOM_TEST_DIR)
@@ -905,11 +906,14 @@ build/probes/vec_fault_loop_musl: tests/probes/src/vec_fault_loop.c
 # OpenHarmony 板级补丁同步：liblasx2lsx/kmod 为开发主源，
 # device/board/loongson/2k3000/kernel/patch/lasx2lsx/src 为分发副本。
 # make ohos-tree-sync 更新副本并校验 md5，防止双份漂移。
-OHOS_TREE ?= /media/user/DATA_4T1/1-Adaptation/1-Openharmony/openharmony
+# 需显式设置 OHOS_TREE 指向 OpenHarmony 源码树根目录（不写死本机路径）：
+#   make ohos-tree-sync OHOS_TREE=/path/to/openharmony
+OHOS_TREE ?=
 OHOS_PATCH_DIR := $(OHOS_TREE)/device/board/loongson/2k3000/kernel/patch/lasx2lsx/src
 OHOS_SYNC_FILES := lasx2lsx_kmod.c lasx_kproto.h lasx_entry.S lasx_entry_compat.h lasx_rt_blob.S lasx_rt.bin lasx_rt_meta.h
 
 ohos-tree-sync: kmod-rt
+	@test -n "$(OHOS_TREE)" || { echo "请设置 OHOS_TREE 指向 OpenHarmony 源码树，例如: make ohos-tree-sync OHOS_TREE=/path/to/openharmony"; exit 1; }
 	@test -d "$(OHOS_PATCH_DIR)" || { echo "目录不存在: $(OHOS_PATCH_DIR)"; exit 1; }
 	@for f in $(OHOS_SYNC_FILES); do cp -f kmod/$$f $(OHOS_PATCH_DIR)/$$f; done
 	@for f in $(OHOS_SYNC_FILES); do \
@@ -919,11 +923,50 @@ ohos-tree-sync: kmod-rt
 	@echo "OHOS 板级补丁已同步: $(OHOS_PATCH_DIR)"
 
 ohos-tree-check:
+	@test -n "$(OHOS_TREE)" || { echo "请设置 OHOS_TREE 指向 OpenHarmony 源码树"; exit 1; }
 	@for f in $(OHOS_SYNC_FILES); do \
 		a=$$(md5sum kmod/$$f | cut -d' ' -f1); b=$$(md5sum $(OHOS_PATCH_DIR)/$$f 2>/dev/null | cut -d' ' -f1); \
 		[ "$$a" = "$$b" ] || echo "漂移: $$f (kmod=$$a patch=$$b)"; \
 	done
 	@echo "ohos-tree-check 完成"
+
+# OpenHarmony 板级补丁分发 tar：给 OHOS 开发者集成到板级内核树的源码补丁包。
+# 顶层目录名 lasx2lsx/，含 apply_lasx2lsx.sh/Kconfig/Kbuild/README.md/src/。
+OHOS_PATCH_TPL := $(CURDIR)/ohos/patch/lasx2lsx
+OHOS_PATCH_STAGE := $(CURDIR)/build/ohos-patch
+OHOS_PATCH_TAR := $(CURDIR)/liblasx2lsx-ohos-patch_$(DEB_VERSION).tar.gz
+OHOS_PATCH_SUM := $(OHOS_PATCH_TAR:.tar.gz=.sha256)
+
+ohos-patch-tar: kmod-rt
+	rm -rf $(OHOS_PATCH_STAGE)
+	mkdir -p $(OHOS_PATCH_STAGE)/lasx2lsx/src
+	cp -f $(OHOS_PATCH_TPL)/apply_lasx2lsx.sh $(OHOS_PATCH_TPL)/Kconfig $(OHOS_PATCH_TPL)/Kbuild $(OHOS_PATCH_TPL)/README.md $(OHOS_PATCH_STAGE)/lasx2lsx/
+	chmod 0755 $(OHOS_PATCH_STAGE)/lasx2lsx/apply_lasx2lsx.sh
+	for f in $(OHOS_SYNC_FILES); do cp -f kmod/$$f $(OHOS_PATCH_STAGE)/lasx2lsx/src/; done
+	tar -C $(OHOS_PATCH_STAGE) -czf $(OHOS_PATCH_TAR) lasx2lsx
+	cd $(CURDIR) && sha256sum $(notdir $(OHOS_PATCH_TAR)) > $(OHOS_PATCH_SUM)
+	$(MAKE) --no-print-directory check-ohos-patch
+	@echo "OHOS 板级补丁 tar: $(OHOS_PATCH_TAR)"
+
+check-ohos-patch:
+	@test -f $(OHOS_PATCH_TAR) || { echo "缺少 tar: $(OHOS_PATCH_TAR)"; exit 1; }
+	@test -s $(OHOS_PATCH_TAR) || { echo "tar 为空: $(OHOS_PATCH_TAR)"; exit 1; }
+	@list=$$(tar -tzf $(OHOS_PATCH_TAR)); \
+	for p in lasx2lsx/apply_lasx2lsx.sh lasx2lsx/Kconfig lasx2lsx/Kbuild lasx2lsx/README.md \
+	         lasx2lsx/src/lasx2lsx_kmod.c lasx2lsx/src/lasx_kproto.h lasx2lsx/src/lasx_entry.S \
+	         lasx2lsx/src/lasx_entry_compat.h lasx2lsx/src/lasx_rt_blob.S lasx2lsx/src/lasx_rt.bin lasx2lsx/src/lasx_rt_meta.h; do \
+		echo "$$list" | grep -qx "$$p" || { echo "tar 缺少 $$p"; exit 1; }; \
+	done
+	@tmp=$$(mktemp -d); tar -xzf $(OHOS_PATCH_TAR) -C $$tmp; \
+	test -s $$tmp/lasx2lsx/src/lasx_rt.bin || { echo "lasx_rt.bin 为空"; rm -rf $$tmp; exit 1; }; \
+	bash -n $$tmp/lasx2lsx/apply_lasx2lsx.sh || { rm -rf $$tmp; exit 1; }; \
+	test -x $$tmp/lasx2lsx/apply_lasx2lsx.sh || { echo "apply_lasx2lsx.sh 不可执行"; rm -rf $$tmp; exit 1; }; \
+	for f in $(OHOS_SYNC_FILES); do \
+		a=$$(md5sum kmod/$$f | cut -d' ' -f1); b=$$(md5sum $$tmp/lasx2lsx/src/$$f | cut -d' ' -f1); \
+		[ "$$a" = "$$b" ] || { echo "src/$$f 与 kmod/$$f 不一致"; rm -rf $$tmp; exit 1; }; \
+	done; \
+	rm -rf $$tmp
+	@echo "check-ohos-patch 通过"
 
 test-probes: probes
 	tests/probes/run_probes.sh
@@ -931,4 +974,4 @@ test-probes: probes
 test-probes-hdc: probes
 	tests/probes/run_probes.sh --hdc "$(HDC_TARGET)"
 
-.PHONY: all release debug profile cross clean clean-all deb deb-new deb-old deb-dkms deb-dkms-new deb-dkms-old deb-version kmod-rt kmod kmod-tests test test-native test-loop test-block build-random-tests test-single test-single-native test-random-compare test-boundary test-verbose verify-coverage gen_boundary boundary-data unittest-loop test-usedef-batch coverage clean-coverage coverage-report probes probes-one probes-two probes-three probes-vec probes-dso probes-musl test-probes test-probes-hdc ohos-tree-sync ohos-tree-check
+.PHONY: all release debug profile cross clean clean-all deb deb-new deb-old deb-dkms deb-dkms-new deb-dkms-old deb-version kmod-rt kmod kmod-tests test test-native test-loop test-block build-random-tests test-single test-single-native test-random-compare test-boundary test-verbose verify-coverage gen_boundary boundary-data unittest-loop test-usedef-batch coverage clean-coverage coverage-report probes probes-one probes-two probes-three probes-vec probes-dso probes-musl test-probes test-probes-hdc ohos-tree-sync ohos-tree-check ohos-patch-tar check-ohos-patch
