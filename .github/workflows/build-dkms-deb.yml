@@ -29,6 +29,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: 允许容器内 root 访问工作区 git（否则包版本会变成 gitnogit）
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: 解析 tag 版本（v1.0.2 → 1.0.2；手动触发不设置，回退源码版本）
+        run: |
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            case "$GITHUB_REF_NAME" in
+              v[0-9]*) echo "TAG_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV" ;;
+            esac
+          fi
       - name: 缓存旧世界 gcc8 工具链包（34MB，loongnix 偶发断流）
         if: matrix.world == 'old'
         uses: actions/cache@v4
@@ -42,11 +49,17 @@ jobs:
           "$(tools/cross_toolchain.sh gcc)" --version | head -1
           "$(tools/cross_toolchain.sh as)" --version | head -1
       - name: 构建 dkms deb（${{ matrix.world }} 世界）
-        run: make deb-dkms-${{ matrix.world }}
+        run: make deb-dkms-${{ matrix.world }} TAG_VERSION="${TAG_VERSION:-}"
       - name: 校验产物
         run: |
           set -eu
           deb=$(ls liblasx2lsx-dkms_*_${{ matrix.arch }}.deb)
+          if [ -n "${TAG_VERSION:-}" ]; then
+            case "$(basename "$deb")" in
+              liblasx2lsx-dkms_${TAG_VERSION}+*_${{ matrix.arch }}.deb) ;;
+              *) echo "tag 构建产物版本未取自 tag: $deb"; exit 1 ;;
+            esac
+          fi
           arch=$(dpkg-deb --ctrl-tarfile "$deb" | tar xO ./control \
                  | sed -n 's/^Architecture: *//p' | tr -d '\r')
           world=$(dpkg-deb --fsys-tarfile "$deb" | tar xO --wildcards './usr/src/*/world')
@@ -76,16 +89,26 @@ jobs:
       - uses: actions/checkout@v4
       - name: 允许容器内 root 访问工作区 git（否则包版本会变成 gitnogit）
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: 解析 tag 版本（v1.0.2 → 1.0.2；手动触发不设置，回退源码版本）
+        run: |
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            case "$GITHUB_REF_NAME" in
+              v[0-9]*) echo "TAG_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV" ;;
+            esac
+          fi
       - name: 探测并安装新世界交叉工具链（OpenHarmony 仅用新世界）
         run: |
           tools/cross_toolchain.sh apt
           "$(tools/cross_toolchain.sh gcc)" --version | head -1
       - name: 构建 OpenHarmony 板级补丁 tar
-        run: make ohos-patch-tar
+        run: make ohos-patch-tar TAG_VERSION="${TAG_VERSION:-}"
       - name: 校验产物
         run: |
           set -eu
           ls -l liblasx2lsx-ohos-patch_*.tar.gz liblasx2lsx-ohos-patch_*.sha256
+          if [ -n "${TAG_VERSION:-}" ]; then
+            ls liblasx2lsx-ohos-patch_${TAG_VERSION}+*.tar.gz >/dev/null
+          fi
           tar -tzf liblasx2lsx-ohos-patch_*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
