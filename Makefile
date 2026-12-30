@@ -898,10 +898,33 @@ build/probes/vec_pthread_trio_musl: tests/probes/src/dso/pthread_trio.c $(PROBE_
 build/probes/vec_fault_loop_musl: tests/probes/src/vec_fault_loop.c
 	$(MUSL_GCC) -O1 -static -Itests/probes -o $@ $<
 
+# OpenHarmony 板级补丁同步：liblasx2lsx/kmod 为开发主源，
+# device/board/loongson/2k3000/kernel/patch/lasx2lsx/src 为分发副本。
+# make ohos-tree-sync 更新副本并校验 md5，防止双份漂移。
+OHOS_TREE ?= /media/user/DATA_4T1/1-Adaptation/1-Openharmony/openharmony
+OHOS_PATCH_DIR := $(OHOS_TREE)/device/board/loongson/2k3000/kernel/patch/lasx2lsx/src
+OHOS_SYNC_FILES := lasx2lsx_kmod.c lasx_kproto.h lasx_entry.S lasx_entry_compat.h lasx_rt_blob.S lasx_rt.bin lasx_rt_meta.h
+
+ohos-tree-sync: kmod-rt
+	@test -d "$(OHOS_PATCH_DIR)" || { echo "目录不存在: $(OHOS_PATCH_DIR)"; exit 1; }
+	@for f in $(OHOS_SYNC_FILES); do cp -f kmod/$$f $(OHOS_PATCH_DIR)/$$f; done
+	@for f in $(OHOS_SYNC_FILES); do \
+		a=$$(md5sum kmod/$$f | cut -d' ' -f1); b=$$(md5sum $(OHOS_PATCH_DIR)/$$f | cut -d' ' -f1); \
+		[ "$$a" = "$$b" ] || { echo "同步失败: $$f"; exit 1; }; \
+	done
+	@echo "OHOS 板级补丁已同步: $(OHOS_PATCH_DIR)"
+
+ohos-tree-check:
+	@for f in $(OHOS_SYNC_FILES); do \
+		a=$$(md5sum kmod/$$f | cut -d' ' -f1); b=$$(md5sum $(OHOS_PATCH_DIR)/$$f 2>/dev/null | cut -d' ' -f1); \
+		[ "$$a" = "$$b" ] || echo "漂移: $$f (kmod=$$a patch=$$b)"; \
+	done
+	@echo "ohos-tree-check 完成"
+
 test-probes: probes
 	tests/probes/run_probes.sh
 
 test-probes-hdc: probes
 	tests/probes/run_probes.sh --hdc "$(HDC_TARGET)"
 
-.PHONY: all release debug profile cross clean clean-all deb deb-new deb-old deb-dkms deb-dkms-new deb-dkms-old deb-version kmod-rt kmod kmod-tests test test-native test-loop test-block build-random-tests test-single test-single-native test-random-compare test-boundary test-verbose verify-coverage gen_boundary boundary-data unittest-loop test-usedef-batch coverage clean-coverage coverage-report probes probes-one probes-two probes-three probes-vec probes-dso probes-musl test-probes test-probes-hdc
+.PHONY: all release debug profile cross clean clean-all deb deb-new deb-old deb-dkms deb-dkms-new deb-dkms-old deb-version kmod-rt kmod kmod-tests test test-native test-loop test-block build-random-tests test-single test-single-native test-random-compare test-boundary test-verbose verify-coverage gen_boundary boundary-data unittest-loop test-usedef-batch coverage clean-coverage coverage-report probes probes-one probes-two probes-three probes-vec probes-dso probes-musl test-probes test-probes-hdc ohos-tree-sync ohos-tree-check
