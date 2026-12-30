@@ -1,0 +1,34 @@
+#!/bin/sh
+# Set the kysec exectl label of the DKMS-built lasx2lsx.ko so ksaf allows
+# module loading on Kylin hardened systems. Runs as DKMS POST_INSTALL hook.
+set -u
+kver="${1:-}"
+[ -n "$kver" ] || exit 0
+
+mod="/lib/modules/$kver/updates/dkms/lasx2lsx.ko"
+if [ ! -e "$mod" ]; then
+    echo "lasx2lsx: module $mod not found, skip kysec exectl label" >&2
+    exit 0
+fi
+mod="$(readlink -f "$mod" 2>/dev/null || echo "$mod")"
+[ -f "$mod" ] || exit 0
+
+if ! command -v kysec_set >/dev/null 2>&1; then
+    echo "lasx2lsx: kysec_set not found, skip exectl label for $mod" >&2
+    exit 0
+fi
+
+for label in verified trusted kysoft; do
+    if kysec_set -n exectl -v "$label" "$mod" >/dev/null 2>&1; then
+        cur="$(kysec_get -n exectl "$mod" 2>/dev/null | awk '{print $NF}')"
+        case "$cur" in
+            *"$label")
+                echo "lasx2lsx: kysec exectl=$label on $mod"
+                exit 0
+                ;;
+        esac
+    fi
+done
+
+echo "lasx2lsx: WARNING could not set kysec exectl label on $mod" >&2
+exit 0

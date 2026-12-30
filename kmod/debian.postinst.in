@@ -4,6 +4,28 @@ set -e
 DKMS_NAME="lasx2lsx"
 DKMS_VER="@PACKAGE_VERSION@"
 
+set_kysec_label() {
+    kver="$1"
+    mod="/lib/modules/$kver/updates/dkms/lasx2lsx.ko"
+    [ -e "$mod" ] || return 0
+    mod="$(readlink -f "$mod" 2>/dev/null || echo "$mod")"
+    [ -f "$mod" ] || return 0
+    command -v kysec_set >/dev/null 2>&1 || return 0
+    for label in verified trusted kysoft; do
+        if kysec_set -n exectl -v "$label" "$mod" >/dev/null 2>&1; then
+            cur="$(kysec_get -n exectl "$mod" 2>/dev/null | awk '{print $NF}')"
+            case "$cur" in
+                *"$label")
+                    echo "liblasx2lsx-dkms: kysec exectl=$label on $mod"
+                    return 0
+                    ;;
+            esac
+        fi
+    done
+    echo "liblasx2lsx-dkms: warning: could not set kysec exectl label on $mod" >&2
+    return 0
+}
+
 case "$1" in
     configure)
         # 安装期世界核对：包内 world 标记必须与当前机器一致（e_flags bit6）
@@ -22,12 +44,23 @@ case "$1" in
             if ! dkms status -m "$DKMS_NAME" -v "$DKMS_VER" 2>/dev/null | grep -q "$DKMS_NAME"; then
                 dkms add -m "$DKMS_NAME" -v "$DKMS_VER"
             fi
-            KVER="$(uname -r)"
-            if [ -d "/lib/modules/$KVER/build" ]; then
-                dkms build -m "$DKMS_NAME" -v "$DKMS_VER" -k "$KVER"
-                dkms install -m "$DKMS_NAME" -v "$DKMS_VER" -k "$KVER" --force
-            else
-                echo "liblasx2lsx-dkms: /lib/modules/$KVER/build not found; skipping build for $KVER." >&2
+            rc=0
+            for kdir in /lib/modules/*; do
+                [ -d "$kdir" ] || continue
+                kver="${kdir##*/}"
+                if [ ! -d "$kdir/build" ] && [ ! -d "$kdir/source" ]; then
+                    echo "liblasx2lsx-dkms: skip $kver (kernel headers not installed)." >&2
+                    continue
+                fi
+                if dkms install -m "$DKMS_NAME" -v "$DKMS_VER" -k "$kver" --force; then
+                    set_kysec_label "$kver"
+                else
+                    echo "liblasx2lsx-dkms: DKMS install failed for $kver." >&2
+                    rc=1
+                fi
+            done
+            if [ "$rc" -ne 0 ]; then
+                echo "liblasx2lsx-dkms: warning: module not built for some kernels." >&2
             fi
         fi
 
