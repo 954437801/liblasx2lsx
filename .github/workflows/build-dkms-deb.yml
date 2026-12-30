@@ -105,7 +105,7 @@ jobs:
       - name: 校验产物
         run: |
           set -eu
-          ls -l liblasx2lsx-ohos-patch_*.tar.gz liblasx2lsx-ohos-patch_*.sha256
+          ls -l liblasx2lsx-ohos-patch_*.tar.gz
           if [ -n "${TAG_VERSION:-}" ]; then
             ls liblasx2lsx-ohos-patch_${TAG_VERSION}+*.tar.gz >/dev/null
           fi
@@ -115,7 +115,6 @@ jobs:
           name: ohos-patch
           path: |
             liblasx2lsx-ohos-patch_*.tar.gz
-            liblasx2lsx-ohos-patch_*.sha256
           if-no-files-found: error
 
   release:
@@ -141,9 +140,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" dist/*.deb dist/*.tar.gz dist/*.sha256 --clobber
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" dist/*.deb dist/*.tar.gz --clobber
           else
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" dist/*.deb dist/*.tar.gz dist/*.sha256 --verify-tag \
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" dist/*.deb dist/*.tar.gz --verify-tag \
               --title "$GITHUB_REF_NAME" \
               --notes "LASX 模拟 dkms 包：新世界 loong64 / 旧世界 loongarch64 + OpenHarmony 板级补丁 tar"
           fi
