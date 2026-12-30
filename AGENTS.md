@@ -1103,6 +1103,11 @@ env -i ./kmod/tests/test_lasx_static
 env -i ./kmod/tests/test_lasx_fork
 ```
 
+#### 麒麟 V11 DKMS/kysec 适配（2026-12-30）
+
+- `kmod/dkms.post_install` 由 `kmod/dkms.conf.in` 的 `POST_INSTALL="dkms.post_install $kernelver"` 调用，在 DKMS 安装（含内核升级触发的 autoinstall）后为 `/lib/modules/<kver>/updates/dkms/lasx2lsx.ko` 设置 `kysec exectl=verified`；`kmod/debian.postinst.in` 遍历 `/lib/modules/*` 中有 headers 的内核逐一 `dkms install --force`，并在 modprobe 前兜底设置标签。
+- 麒麟 V11 Normal Mode 下 `/usr`、`/lib/modules` 只读，本地未签名 deb 被 dpkg 签名插件拒绝；需在正式维护模式（`mm-cli -o` + 重启）安装，临时注释 `/etc/dpkg/dpkg.cfg` 的 `allow-kylinsign`/`verify-kylinsign` 两行后需立即恢复并核对 md5，最后 `mm-cli -c -a` + 重启回 Normal Mode。
+
 ### 固定硬件异常入口接管（2026-11-17）
 
 - 不按编译器生成的 `move a0, sp` 或 C 调用序列寻找替换点。UOS 4.19 的异常现场保存长度与 Loongnix 不同，固定 C 调用偏移会拒绝加载。

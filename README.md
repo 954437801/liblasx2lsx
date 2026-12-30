@@ -178,6 +178,20 @@ sudo dpkg -i liblasx2lsx-dkms_1.0.0+<YYYYMMDD>.git<gitshort>_all.deb
 ./your_lasx_binary
 ```
 
+#### 银河麒麟 V11（kysec/ostree）安装与内核升级
+
+- 包内新增 `dkms.post_install` hook，通过 `dkms.conf` 的 `POST_INSTALL` 在每次 DKMS 安装
+  （包括内核升级触发的 autoinstall）后为 `/lib/modules/<kver>/updates/dkms/lasx2lsx.ko`
+  设置 `kysec exectl=verified`，使 ksaf 允许模块加载；`postinst` 会遍历所有带 headers 的内核
+  构建并做标签兜底设置。
+- Normal Mode 下 `/usr`、`/lib/modules` 只读，且本地未签名 deb 会被 Kylin dpkg 签名插件拒绝；
+  安装/卸载需进入正式维护模式（`mm-cli -o` + 重启），完成后 `mm-cli -c -a` + 重启回 Normal Mode。
+  若安装本地未签名 deb，按需临时注释 `/etc/dpkg/dpkg.cfg` 的
+  `allow-kylinsign`/`verify-kylinsign` 两行，dpkg 完成后立即恢复并核对 md5。
+- 验证：`dkms status` 对当前/新内核显示 `installed`；
+  `kysec_get -n exectl /lib/modules/$(uname -r)/updates/dkms/lasx2lsx.ko` 为 `verified`；
+  重启后 `systemctl status lasx2lsx`、`lsmod | grep lasx2lsx` 正常，并运行 `kmod/tests/` 全套测试。
+
 可通过 sysfs 动态调整翻译模式或查看运行统计：
 
 ```bash

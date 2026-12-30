@@ -181,6 +181,21 @@ sudo dpkg -i liblasx2lsx-dkms_1.0.0+<YYYYMMDD>.git<gitshort>_all.deb
 ./your_lasx_binary
 ```
 
+#### Kylin V11 (kysec/ostree) install and kernel upgrades
+
+- `kmod/dkms.post_install` is invoked via `dkms.conf` `POST_INSTALL` after every DKMS install
+  (including kernel-upgrade autoinstall) to set `kysec exectl=verified` on
+  `/lib/modules/<kver>/updates/dkms/lasx2lsx.ko`; `postinst` builds for every kernel with
+  headers installed and also applies the label as a fallback.
+- In Kylin V11 Normal Mode, `/usr` and `/lib/modules` are read-only and locally built unsigned
+  debs are rejected by the Kylin dpkg signature plugin. Install/remove in official maintain mode
+  (`mm-cli -o` + reboot), then save and reboot back (`mm-cli -c -a`). For a local unsigned deb,
+  temporarily comment out `allow-kylinsign`/`verify-kylinsign` in `/etc/dpkg/dpkg.cfg`,
+  restore the file immediately after dpkg, and verify its md5.
+- Check `dkms status` shows `installed` for the current/new kernel,
+  `kysec_get -n exectl /lib/modules/$(uname -r)/updates/dkms/lasx2lsx.ko` shows `verified`,
+  and after reboot `systemctl status lasx2lsx`, `lsmod | grep lasx2lsx`, and all `kmod/tests/` pass.
+
 Runtime JIT tuning and observability via sysfs:
 
 ```bash
