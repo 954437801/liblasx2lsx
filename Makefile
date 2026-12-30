@@ -503,9 +503,9 @@ $(SRC_DIR)/lagoon.o: $(SRC_DIR)/lagoon.c $(HDRS)
 
 # .deb packaging
 #
-# Library file version: the installed shared object stays liblasx2lsx.so.1.0.0
-# whatever the package build is. This is the ONLY place "1.0.0" is written.
-LIB_VERSION = 1.0.0
+# Library file version: the installed shared object is liblasx2lsx.so.1.0.1.
+# Keep this in sync with LIBLASX2LSX_VERSION in src/include/lasx_emu.h.
+LIB_VERSION = 1.0.1
 
 # Package version: shown by dpkg -l, used by the .deb names, control Version,
 # DKMS source dir and PACKAGE_VERSION: <LIB_VERSION>+<build date>.git<hash>[.dirty]

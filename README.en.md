@@ -60,9 +60,9 @@ If you only need to use the library (no building), grab a pre-built `.so` — no
 
 ```bash
 make          # Build userspace libraries: liblasx2lsx.so + debug + profile
-make deb      # Build userspace package liblasx2lsx_1.0.0+<YYYYMMDD>.git<gitshort>_<arch>.deb
-make deb-dkms # Build on-demand DKMS package liblasx2lsx-dkms_1.0.0+<YYYYMMDD>.git<gitshort>_<arch>.deb
-make deb-version # Print the current package version (e.g. 1.0.0+20261202.git58f93ea)
+make deb      # Build userspace package liblasx2lsx_1.0.1+<YYYYMMDD>.git<gitshort>_<arch>.deb
+make deb-dkms # Build on-demand DKMS package liblasx2lsx-dkms_1.0.1+<YYYYMMDD>.git<gitshort>_<arch>.deb
+make deb-version # Print the current package version (e.g. 1.0.1+20261202.git58f93ea)
 make kmod     # Build kmod/lasx2lsx.ko directly against the running LoongArch kernel
 make deb-new  # new-world package (loong64, cross build)
 make deb-old  # old-world package (loongarch64, cross build; fetches loongnix gcc8 once)
@@ -72,7 +72,7 @@ make debug    # Debug build only (liblasx2lsx_dbg.so)
 make profile  # Profile build (liblasx2lsx_profile.so)
 ```
 
-The package version looks like `1.0.0+20261202.git58f93ea`: the build date and the commit short hash follow `1.0.0` (with `.dirty` for a modified tree) and are visible in `dpkg -l`. The installed library keeps the fixed name `liblasx2lsx.so.1.0.0`.
+The package version looks like `1.0.1+20261202.git58f93ea`: the build date and the commit short hash follow `1.0.1` (with `.dirty` for a modified tree) and are visible in `dpkg -l`. The installed library keeps the fixed name `liblasx2lsx.so.1.0.1`.
 
 ### CI Builds
 
@@ -175,7 +175,7 @@ The module calculates exception entries from `EENTRY` and `ECFG.VS`, saves their
 ```bash
 # Build and install the DKMS package (builds for the running kernel and auto-loads at boot)
 make deb-dkms
-sudo dpkg -i liblasx2lsx-dkms_1.0.0+<YYYYMMDD>.git<gitshort>_all.deb
+sudo dpkg -i liblasx2lsx-dkms_1.0.1+<YYYYMMDD>.git<gitshort>_all.deb
 
 # Run any LASX binary directly without LD_PRELOAD:
 ./your_lasx_binary
