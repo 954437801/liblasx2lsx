@@ -60,9 +60,9 @@ gcc -mlsx                           # 编译本库需要 -mlsx 支持 (LSX 128�
 
 ```bash
 make          # 编译全部用户态库：liblasx2lsx.so + 调试版 + 性能分析版
-make deb      # 打包用户态库 liblasx2lsx_1.0.1+<YYYYMMDD>.git<gitshort>_<架构>.deb
-make deb-dkms # 打包按需加载内核模块 liblasx2lsx-dkms_1.0.1+<YYYYMMDD>.git<gitshort>_<架构>.deb
-make deb-version # 打印当前包版本（例：1.0.1+20261202.git58f93ea）
+make deb      # 打包用户态库 liblasx2lsx_<ver>+<YYYYMMDD>.git<gitshort>_<架构>.deb
+make deb-dkms # 打包按需加载内核模块 liblasx2lsx-dkms_<ver>+<YYYYMMDD>.git<gitshort>_<架构>.deb
+make deb-version # 打印当前包版本（例：<ver>+<打包日期>.git<commit短hash>）
 make kmod     # 在目标 LoongArch 机器针对当前内核直接编译 kmod/lasx2lsx.ko
 make deb-new  # 新世界包（loong64，交叉）
 make deb-old  # 旧世界包（loongarch64，交叉，首次自动下载 loongnix gcc8）
@@ -73,13 +73,14 @@ make debug    # 仅调试版 (liblasx2lsx_dbg.so)
 make profile  # 性能分析版 (liblasx2lsx_profile.so)
 ```
 
-包版本形如 `1.0.1+20261202.git58f93ea`：`1.0.1` 之后是打包日期与 commit 短 hash（脏树追加 `.dirty`），`dpkg -l` 可见；安装的库文件名固定为 `liblasx2lsx.so.1.0.1`。
+包版本形如 `<ver>+<YYYYMMDD>.git<hash>`：`<ver>` 是基础版本号，优先取当前 HEAD 指向的 `v*` tag 名（去掉 `v`，如 `v1.0.2` → `1.0.2`），无 tag 时回退源码默认值；`<ver>` 之后是打包日期与 commit 短 hash（脏树追加 `.dirty`），`dpkg -l` 可见；安装的库文件名随基础版本号变化，如 `liblasx2lsx.so.1.0.2`。
 
 ### CI 自动打包
 
 `.github/workflows/build-dkms-deb.yml` 在 `debian:trixie` 容器内自动产出两个 dkms 包（推 `v*` tag 或手动 `workflow_dispatch` 触发）：
 - 产物 `liblasx2lsx-dkms_*_loong64.deb`（新世界）与 `liblasx2lsx-dkms_*_loongarch64.deb`（旧世界），始终上传 artifact，打 tag 时同时附到同名 Release
 - OpenHarmony 板级补丁 `liblasx2lsx-ohos-patch_*.tar.gz`（新世界）同样随 `v*` tag 一并构建并附到 Release
+- 版本号取自 tag 名：推 `v*` tag 构建时，包/分发包的基础版本号为 tag 名去掉 `v`（如 `v1.0.2` → `1.0.2+<日期>.git<hash>`），同时覆盖编译期版本与库文件名；手动 `workflow_dispatch` 触发时回退源码默认版本
 - 交叉编译器版本不固定：由 `tools/cross_toolchain.sh` 探测（`gcc`/`as` 取本机最高可用版本，CI 用 `apt` 模式按 gcc-15→14→13 探测安装），`gcc-14-...` 仅作回落
 
 ### 新旧世界构建
@@ -174,7 +175,7 @@ LIBLASX2LSX_INTERPRET=off LD_PRELOAD=./liblasx2lsx.so ./your_binary
 ```bash
 # 构建并安装 DKMS 包（自动针对当前内核编译并在启动时按需加载）
 make deb-dkms
-sudo dpkg -i liblasx2lsx-dkms_1.0.1+<YYYYMMDD>.git<gitshort>_all.deb
+sudo dpkg -i liblasx2lsx-dkms_<ver>+<YYYYMMDD>.git<gitshort>_<架构>.deb
 
 # 此后直接运行包含 LASX 指令的任意程序，无需设置 LD_PRELOAD：
 ./your_lasx_binary

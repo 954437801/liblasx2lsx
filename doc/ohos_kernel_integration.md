@@ -157,7 +157,8 @@ hdc shell insmod /data/local/tmp/lasx2lsx.ko
 面向 OHOS 开发者，仓库提供可直接集成的板级补丁分发包，无需 clone 本仓库：
 
 - 包名：`liblasx2lsx-ohos-patch_<version>.tar.gz`（`<version>` 与 DKMS deb 版本一致，
-  形如 `1.0.1+<YYYYMMDD>.git<hash>`），另附 `.sha256` 校验文件；
+  形如 `<tag 版本>+<YYYYMMDD>.git<hash>`，其中 `<tag 版本>` 为 `v*` tag 名去掉 `v`），
+  另附 `.sha256` 校验文件；
 - 目录结构（tar 顶层为 `lasx2lsx/`，便于解压到板级 `patch/` 目录）：
 
   ```

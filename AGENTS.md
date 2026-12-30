@@ -107,7 +107,7 @@ make clean        # 清理编译产物
 - dkms 不在编译阶段判世界：包内带 `world` 标记，安装期 postinst 核对，装错世界直接拒装（dpkg 架构门控在 Kylin V10 拒装、Kylin V11 别名归一放行，以 postinst 为准）
 - 坑：`uname -m` 在新旧世界都返回 `loongarch64`，**不能用它判断世界**，只能看 ELF `e_flags` bit6
 - 新世界交叉 gcc 版本不写死：`tools/cross_toolchain.sh` 探测（`gcc`/`as` 取本机最高可用版本，`apt` 模式按 gcc-15→14→13 探测安装），`gcc-14-...` 仅作回落
-- CI：`.github/workflows/build-dkms-deb.yml`，`build` 与 `release` 两个 job 都跑在 `debian:trixie` 容器内（不与宿主混用），产出两个 dkms deb，上传 artifact，打 `v*` tag 时附到 Release
+- CI：`.github/workflows/build-dkms-deb.yml`，`build` 与 `release` 两个 job 都跑在 `debian:trixie` 容器内（不与宿主混用），产出两个 dkms deb，上传 artifact，打 `v*` tag 时附到 Release；版本基础号优先取 tag 名（CI 由 `GITHUB_REF_NAME` 派生，去掉 `v`），无 tag 时回退源码默认值
 
 **关键编译标志：**
 - `-DCONFIG_LOONGARCH_NEW_WORLD` - 新世界宏（默认目标由本机世界决定，`-old` 目标不注入）
@@ -1087,8 +1087,8 @@ kmod/
 
 ```bash
 make kmod-rt      # 构建独立 PIE 运行时镜像 (kmod/lasx_rt.bin + kmod/lasx_rt_meta.h)
-make deb-dkms     # 生成 liblasx2lsx-dkms_1.0.1+<YYYYMMDD>.git<gitshort>_all.deb（可在 x86_64 交叉构建或在 LoongArch 本地构建）
-make deb-version  # 打印当前包版本（1.0.1+<打包日期>.git<commit短hash>[.dirty]）
+make deb-dkms     # 生成 liblasx2lsx-dkms_<ver>+<YYYYMMDD>.git<gitshort>_<架构>.deb（可在 x86_64 交叉构建或在 LoongArch 本地构建）
+make deb-version  # 打印当前包版本（<ver>+<打包日期>.git<commit短hash>[.dirty]，<ver> 优先取 HEAD 的 v* tag 名，否则源码默认值）
 make kmod         # 在 LoongArch 目标机针对当前内核构建 kmod/lasx2lsx.ko
 make kmod-tests   # 构建 kmod/tests/ 下的按需模拟验证测试集
 

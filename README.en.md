@@ -60,9 +60,9 @@ If you only need to use the library (no building), grab a pre-built `.so` — no
 
 ```bash
 make          # Build userspace libraries: liblasx2lsx.so + debug + profile
-make deb      # Build userspace package liblasx2lsx_1.0.1+<YYYYMMDD>.git<gitshort>_<arch>.deb
-make deb-dkms # Build on-demand DKMS package liblasx2lsx-dkms_1.0.1+<YYYYMMDD>.git<gitshort>_<arch>.deb
-make deb-version # Print the current package version (e.g. 1.0.1+20261202.git58f93ea)
+make deb      # Build userspace package liblasx2lsx_<ver>+<YYYYMMDD>.git<gitshort>_<arch>.deb
+make deb-dkms # Build on-demand DKMS package liblasx2lsx-dkms_<ver>+<YYYYMMDD>.git<gitshort>_<arch>.deb
+make deb-version # Print the current package version (e.g. <ver>+<build date>.git<short hash>)
 make kmod     # Build kmod/lasx2lsx.ko directly against the running LoongArch kernel
 make deb-new  # new-world package (loong64, cross build)
 make deb-old  # old-world package (loongarch64, cross build; fetches loongnix gcc8 once)
@@ -73,13 +73,14 @@ make debug    # Debug build only (liblasx2lsx_dbg.so)
 make profile  # Profile build (liblasx2lsx_profile.so)
 ```
 
-The package version looks like `1.0.1+20261202.git58f93ea`: the build date and the commit short hash follow `1.0.1` (with `.dirty` for a modified tree) and are visible in `dpkg -l`. The installed library keeps the fixed name `liblasx2lsx.so.1.0.1`.
+The package version looks like `<ver>+<YYYYMMDD>.git<hash>`: `<ver>` is the base version, taken from the `v*` tag that HEAD points to (with the leading `v` stripped, e.g. `v1.0.2` → `1.0.2`), falling back to the source default when untagged; the build date and commit short hash follow it (with `.dirty` for a modified tree) and are visible in `dpkg -l`. The installed library name follows the base version, e.g. `liblasx2lsx.so.1.0.2`.
 
 ### CI Builds
 
 `.github/workflows/build-dkms-deb.yml` builds both DKMS packages inside a `debian:trixie` container (triggered by a `v*` tag push or `workflow_dispatch`):
 - Artifacts are `liblasx2lsx-dkms_*_loong64.deb` (new world) and `liblasx2lsx-dkms_*_loongarch64.deb` (old world); they are always uploaded as artifacts and additionally attached to the matching GitHub Release on a tag.
 - The OpenHarmony board patch `liblasx2lsx-ohos-patch_*.tar.gz` (new world) is likewise built and attached to the Release on a `v*` tag.
+- Version comes from the tag name: when built on a `v*` tag push, the base version of packages/tarballs is the tag name without `v` (e.g. `v1.0.2` → `1.0.2+<date>.git<hash>`), overriding both the compiled-in version and the library filename; `workflow_dispatch` runs fall back to the source default version
 - The cross GCC version is not pinned: `tools/cross_toolchain.sh` probes it (its `gcc`/`as` modes pick the newest installed one, CI's `apt` mode probes gcc-15 → 14 → 13), with `gcc-14-...` only as a fallback.
 
 ### Old/New World Builds
@@ -177,7 +178,7 @@ The module calculates exception entries from `EENTRY` and `ECFG.VS`, saves their
 ```bash
 # Build and install the DKMS package (builds for the running kernel and auto-loads at boot)
 make deb-dkms
-sudo dpkg -i liblasx2lsx-dkms_1.0.1+<YYYYMMDD>.git<gitshort>_all.deb
+sudo dpkg -i liblasx2lsx-dkms_<ver>+<YYYYMMDD>.git<gitshort>_<arch>.deb
 
 # Run any LASX binary directly without LD_PRELOAD:
 ./your_lasx_binary
