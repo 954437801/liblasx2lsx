@@ -11,7 +11,7 @@ LASX (LoongArch SIMD Extension, 256-bit vector instruction) software emulation a
 
 Some LoongArch platforms (e.g. **2K3000**, **3B6000M**) support only LSX (128-bit vector instructions), not LASX (256-bit). Programs compiled with LASX optimization enabled crash with SIGILL on these platforms.
 
-This library intercepts SIGILL at runtime via LD_PRELOAD and emulates LASX instructions in software, allowing the program to run unmodified.
+The library provides two complementary compatibility paths: userspace `LD_PRELOAD` + `SIGILL` emulation, and kernel-side on-demand module (DKMS) or OpenHarmony built-in kernel integration. Both are transparent to unmodified programs.
 
 - If your program already implements runtime detection of LASX support and selects appropriate code paths, this library is unnecessary
 - This library addresses: **code compiled assuming LASX is available, running on hardware that lacks it**
@@ -67,6 +67,7 @@ make kmod     # Build kmod/lasx2lsx.ko directly against the running LoongArch ke
 make deb-new  # new-world package (loong64, cross build)
 make deb-old  # old-world package (loongarch64, cross build; fetches loongnix gcc8 once)
 make deb-dkms-new / deb-dkms-old  # same for the DKMS package
+make ohos-patch-tar  # Build OpenHarmony board patch tar (for OHOS integration, no image)
 make clean    # Clean build artifacts
 make debug    # Debug build only (liblasx2lsx_dbg.so)
 make profile  # Profile build (liblasx2lsx_profile.so)
@@ -78,6 +79,7 @@ The package version looks like `1.0.1+20261202.git58f93ea`: the build date and t
 
 `.github/workflows/build-dkms-deb.yml` builds both DKMS packages inside a `debian:trixie` container (triggered by a `v*` tag push or `workflow_dispatch`):
 - Artifacts are `liblasx2lsx-dkms_*_loong64.deb` (new world) and `liblasx2lsx-dkms_*_loongarch64.deb` (old world); they are always uploaded as artifacts and additionally attached to the matching GitHub Release on a tag.
+- The OpenHarmony board patch `liblasx2lsx-ohos-patch_*.tar.gz` (new world) is likewise built and attached to the Release on a `v*` tag.
 - The cross GCC version is not pinned: `tools/cross_toolchain.sh` probes it (its `gcc`/`as` modes pick the newest installed one, CI's `apt` mode probes gcc-15 → 14 → 13), with `gcc-14-...` only as a fallback.
 
 ### Old/New World Builds
@@ -181,20 +183,7 @@ sudo dpkg -i liblasx2lsx-dkms_1.0.1+<YYYYMMDD>.git<gitshort>_all.deb
 ./your_lasx_binary
 ```
 
-#### Kylin V11 (kysec/ostree) install and kernel upgrades
-
-- `kmod/dkms.post_install` is invoked via `dkms.conf` `POST_INSTALL` after every DKMS install
-  (including kernel-upgrade autoinstall) to set `kysec exectl=verified` on
-  `/lib/modules/<kver>/updates/dkms/lasx2lsx.ko`; `postinst` builds for every kernel with
-  headers installed and also applies the label as a fallback.
-- In Kylin V11 Normal Mode, `/usr` and `/lib/modules` are read-only and locally built unsigned
-  debs are rejected by the Kylin dpkg signature plugin. Install/remove in official maintain mode
-  (`mm-cli -o` + reboot), then save and reboot back (`mm-cli -c -a`). For a local unsigned deb,
-  temporarily comment out `allow-kylinsign`/`verify-kylinsign` in `/etc/dpkg/dpkg.cfg`,
-  restore the file immediately after dpkg, and verify its md5.
-- Check `dkms status` shows `installed` for the current/new kernel,
-  `kysec_get -n exectl /lib/modules/$(uname -r)/updates/dkms/lasx2lsx.ko` shows `verified`,
-  and after reboot `systemctl status lasx2lsx`, `lsmod | grep lasx2lsx`, and all `kmod/tests/` pass.
+> Kylin V11 (kysec/ostree) requires installation in maintain mode and kysec label handling; see [doc/kylin_v11_dkms.md](doc/kylin_v11_dkms.md) for details.
 
 Runtime JIT tuning and observability via sysfs:
 
@@ -219,6 +208,17 @@ env -i ./kmod/tests/test_lasx_suite
 env -i ./kmod/tests/test_lasx_static
 sudo rmmod lasx2lsx
 ```
+
+### OpenHarmony Built-in Kernel Integration (No Standalone ko)
+
+On OpenHarmony 2K3000, the driver enters the kernel build tree as a board patch and is built into `vmlinux.efi` with `CONFIG_LASX2LSX=y`. It takes effect at boot without DKMS, a standalone `.ko`, or `LD_PRELOAD`, avoiding vermagic/signature/init-order issues.
+
+- Kernel config: enable `CONFIG_KALLSYMS_ALL=y` and `CONFIG_LASX2LSX=y` (in `2k3000_defconfig`);
+- Source sync: `make ohos-tree-sync` copies `kmod/` to the board patch directory and verifies md5; `make ohos-tree-check` only checks drift;
+- Verification: lasx2lsx built-in symbols are visible in `/proc/kallsyms`; `/sys/module/lasx2lsx/parameters` exists with `sim_3a6000=N`; `lsmod` shows no standalone `lasx2lsx` module.
+- Distribution package: `make ohos-patch-tar` produces `liblasx2lsx-ohos-patch_*.tar.gz`, or download it from the GitHub Release; extract to the board `patch/` directory and add the two/one config lines per the bundled README to integrate.
+
+See [doc/ohos_kernel_integration.md](doc/ohos_kernel_integration.md) for the full integration, directory layout, build hook, rollback and verification details.
 
 ## Testing
 
@@ -248,8 +248,11 @@ tools/                # Utility scripts
 tests/                # Unit tests
 random_test/          # Random test framework (703 instructions)
 doc/
-├── development.md    # Developer docs: architecture, debugging, improvements
-└── ...               # Other technical docs
+├── development.md             # Developer docs: architecture, debugging, improvements
+├── kylin_v11_dkms.md          # Kylin V11 DKMS/kysec install and kernel upgrades
+├── ohos_kernel_integration.md # OpenHarmony built-in kernel integration
+├── kmod_musl_probe.md         # kmod + musl instruction probes and debugging
+└── ...                        # Other technical docs
 ```
 
 ## Developer Reference
@@ -257,6 +260,9 @@ doc/
 Architecture details, debugging guide, and known bug patterns:
 
 - [doc/development.md](doc/development.md) — Development documentation
+- [doc/kylin_v11_dkms.md](doc/kylin_v11_dkms.md) — Kylin V11 installation and kernel upgrades
+- [doc/ohos_kernel_integration.md](doc/ohos_kernel_integration.md) — OpenHarmony built-in kernel integration
+- [doc/kmod_musl_probe.md](doc/kmod_musl_probe.md) — kmod + musl probes and debugging
 
 ## License
 

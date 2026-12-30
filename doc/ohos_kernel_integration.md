@@ -11,7 +11,7 @@ OpenHarmony 构建树，随板级内核构建自动编译并打进 vmlinux.efi�
 | HAP 系统应用 | 不采用 | 应用沙箱无 root，无法加载内核模块 |
 | 独立 tar 安装包 + 现场 insmod | 仅调试辅助 | 无法以补丁方式进入构建流；重启需重装 |
 | 外 git 库（repo manifest） | 不采用 | 内核核心仓（linux-6.6、common_modules）是 gitcode 官方仓，lasx2lsx 属龙芯板级定制，不宜合入；local_manifests 独立仓维护成本高 |
-| 板级补丁集成（本文） | 正式方案 | `device/board/loongson` 与 `vendor/loongson` 本就不是 git 仓，以 tar 补丁包交付，与 LoongHong 现有流程一致 |
+| 板级补丁集成（本文） | 正式方案 | `device/board/loongson` 与 `vendor/loongson` 本就不是 git 仓，以 tar 补丁包交付，与现有板级补丁流程一致 |
 
 ## 2. 集成形态：CONFIG_LASX2LSX=y（内建）
 
@@ -23,7 +23,7 @@ prebuilt 文件，不接受本构建链的动态 `.ko`。因此选择 `=y` 内�
 - vmlinux.efi 内含驱动，开机自动生效，零运行时加载依赖
 - 无 vermagic / 签名 / init 时序问题
 - 补丁面最小：board 目录 + 2 处配置行
-- 调试卸载场景由 tar/hdc 独立 ko 路径承担（见第 6 节）
+- 调试卸载场景由 tar/hdc 独立 ko 路径承担（见第 7 节）
 
 ## 3. 目录布局
 
@@ -65,23 +65,24 @@ Kbuild 要点：`.incbin "lasx_rt.bin"` 的相对路径按汇编器工作目录
 ## 5. 构建与验证
 
 ```sh
-# 完整板级内核构建（宿主机需 flex/bison/mtools，缺失时 07 脚本自动
-# 回退 /tmp/kern-tools 本地工具包）
-OH_SRC=/media/user/DATA_4T1/1-Adaptation/1-Openharmony/openharmony \
+# 完整板级内核构建（宿主机需 flex/bison/mtools 等依赖）
+# OH_SRC 指向本机 OpenHarmony 源码树，按实际环境替换
+export OH_SRC=/path/to/openharmony
+cd "$OH_SRC"
 CHIPS=2k3000 bash scripts/07-build-chip-kernels.sh
 
 # 校验配置生效
 grep CONFIG_LASX2LSX out/kernel/OBJ/linux-6.6/.config
-# 产物
-ls LoongHong-multichip-assets/flash-assets/vmlinux-2k3000.efi
+# 产物位于板级 flash-assets 目录：vmlinux-2k3000.efi
 ```
 
 模块级快速验证（不跑完整内核构建）：
 
 ```sh
-R=/media/user/DATA_4T1/1-Adaptation/1-Openharmony/openharmony
-bash $R/device/board/loongson/2k3000/kernel/patch/lasx2lsx/apply_lasx2lsx.sh \
-    $R $R/out/kernel/src_tmp/linux-6.6 loongphone linux-6.6
+KERNEL_SRC="$OH_SRC/out/kernel/src_tmp/linux-6.6"
+bash "$OH_SRC/device/board/loongson/2k3000/kernel/patch/lasx2lsx/apply_lasx2lsx.sh" \
+    "$OH_SRC" "$KERNEL_SRC" <board_product> linux-6.6
+# <board_product> 替换为对应板级产品名
 # =m 形态下可单独编译（=y 时随 vmlinux 一起编）
 ```
 
@@ -91,7 +92,7 @@ bash $R/device/board/loongson/2k3000/kernel/patch/lasx2lsx/apply_lasx2lsx.sh \
 2. 构建日志出现 `CC drivers/misc/lasx2lsx/lasx2lsx_kmod.o`
 3. 设备刷入新 vmlinux.efi 后，dmesg 出现驱动初始化行（lasx2lsx: initialized）
    且 `lsmod` 无独立模块（内建）
-4. 89 探针关键集 PASS（88 PASS 基线）
+4. 探针测试集（`make test-probes`）全部通过
 
 ## 6. 源码同源
 
@@ -115,7 +116,7 @@ hdc shell insmod /data/local/tmp/lasx2lsx.ko
 ```
 
 同一源码、同一 defconfig 下，树内构建与独立构建的 ko 二进制 md5
-一致（已验证），可互换用于探针回归。
+一致，可互换用于探针回归。
 
 ## 8. 回滚
 
@@ -124,25 +125,22 @@ hdc shell insmod /data/local/tmp/lasx2lsx.ko
    撤销 `2k3000_defconfig` 一行
 2. 重新构建内核即恢复原镜像（`src_tmp` 每次构建重建，无需手工清理）
 
-## 9. 当前验证记录（2026-12-14）
+## 9. 实现备注
 
-- `apply` 脚本幂等验证通过（重复执行不重复注入）
-- 模块级构建 ko 与独立 out-of-tree 构建 ko md5 一致
-  （`a2f3c9a7a009af4707d975e0f0ee4902`）
-- 完整 2k3000 内核构建成功（=m 阶段验证过编译链挂载与 `.config` 生效；
-  因镜像收集缺口切换 `=y`）
-- `=y` 内建构建成功：vmlinux-2k3000.efi 46458880B（较 =m 版 +1.61MB
-  ≈ ko 尺寸），vmlinux 含 82 个 lasx 符号与 lasx_rt_blob 数据段，
-  built-in.a 生成且无独立 ko，efi 内含 `lasx2lsx:` 驱动字符串
-- =y 同时规避了模块形态下 `kallsyms_lookup_name` 依赖导出符号的风险
-- 设备侧同源 ko（同 md5）已通过 88 PASS 探针基线；=y 镜像的
-  dmesg initialized 复验在下次刷机时执行
+- `apply_lasx2lsx.sh` 为幂等脚本，重复执行不会重复注入。
+- 同一源码与 defconfig 下，树内构建的 `lasx2lsx.ko` 与独立 out-of-tree 构建的
+  ko 二进制一致（md5 相同），可互换用于探针回归。
+- `=m` 形态用于验证编译链挂载与 `.config` 生效；若板级镜像只收集
+  `vmlinux.efi`，需切换为 `=y` 内建（见第 2 节）。
+- `=y` 内建同时规避模块形态下 `kallsyms_lookup_name` 依赖导出符号的风险；
+  产物 `vmlinux.efi` 内包含 `lasx2lsx:` 驱动字符串与 `lasx_rt_blob` 数据段，
+  且无独立 ko。
 
-## 10. LTS-GPU 迁移树内建集成验证要点
+## 10. 内建模式验证要点
 
-- 配置基线：迁移树 `.config` 与 board `2k3000_defconfig` 的差异为
+- 配置基线：`.config` 与板级 `2k3000_defconfig` 的差异为
   `CONFIG_KALLSYMS_ALL=y` 与 `CONFIG_LASX2LSX=y`，重编后两项均生效。
-- 兼容性：重编内核导出符号 CRC 与 release/旧版内核保持一致，vendor 模块
+- 兼容性：重编内核的导出符号 CRC 应与原内核保持一致，vendor 模块
   modversions 无需重编。
 - 刷入新的板级 `vmlinux-2k3000.efi` 后验证：
   - `/proc/kallsyms` 可检索到 `lasx2lsx_kmod_init`、`_exit`、`__initcall` 等内建符号；
@@ -153,3 +151,28 @@ hdc shell insmod /data/local/tmp/lasx2lsx.ko
     `stat_lbt_inits`、`stat_tctx_allocs/reused` 等统计接口可用。
 - 验证判据不以 dmesg 首行为准（内核日志缓冲在启动早期可能被刷过），
   以内核符号表与 sysfs 参数/统计接口为准。
+
+## 11. 分发包
+
+面向 OHOS 开发者，仓库提供可直接集成的板级补丁分发包，无需 clone 本仓库：
+
+- 包名：`liblasx2lsx-ohos-patch_<version>.tar.gz`（`<version>` 与 DKMS deb 版本一致，
+  形如 `1.0.1+<YYYYMMDD>.git<hash>`），另附 `.sha256` 校验文件；
+- 目录结构（tar 顶层为 `lasx2lsx/`，便于解压到板级 `patch/` 目录）：
+
+  ```
+  lasx2lsx/
+  ├── apply_lasx2lsx.sh
+  ├── Kconfig
+  ├── Kbuild
+  ├── README.md
+  └── src/    # 7 个源文件，含 lasx_rt.bin / lasx_rt_meta.h
+  ```
+
+- 获取方式：
+  - 本地构建：`make ohos-patch-tar`（输出 `liblasx2lsx-ohos-patch_<version>.tar.gz` 与 `.sha256`）；
+  - GitHub Release：`v*` tag 触发 CI 自动构建，tar 随同名 Release 发布，可直接下载。
+- 集成：解压后复制到 `device/board/loongson/2k3000/kernel/patch/lasx2lsx/`，
+  按包内 `README.md` 添加 `build_kernel.sh` 两行与 `2k3000_defconfig` 一行即可（详见第 3、4 节）。
+- 与 `make ohos-tree-sync` 的关系：tar 用于首次交付或离线分发；`ohos-tree-sync` 用于已有
+  板级目录后从本仓库同步 `src/` 更新（见第 6 节）。

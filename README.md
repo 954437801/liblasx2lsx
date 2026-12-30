@@ -11,7 +11,7 @@ LASX（LoongArch SIMD Extension，256 位向量指令）软件模拟与二进制
 
 某些 LoongArch 平台（如 **2K3000**、**3B6000M** 等）只支持 LSX（128 位向量指令），不支持 LASX（256 位向量指令）。在这些平台上运行编译时开启了 LASX 优化的程序会因 SIGILL 崩溃。
 
-本库通过 LD_PRELOAD 机制在运行时捕获 SIGILL，对 LASX 指令执行软件模拟，使程序无需修改即可正常运行。
+本库提供用户态 `LD_PRELOAD` + `SIGILL` 模拟与内核态按需模块（DKMS）/ OpenHarmony 内核内建两种互补兼容路径，对目标程序透明，无需修改即可正常运行。
 
 - 如果目标程序已实现动态适配（运行时检测 LASX 支持并选择合适代码路径），则无需本库
 - 本库解决的是：**编译时假设 LASX 可用，但实际硬件不支持**的场景
@@ -67,6 +67,7 @@ make kmod     # 在目标 LoongArch 机器针对当前内核直接编译 kmod/la
 make deb-new  # 新世界包（loong64，交叉）
 make deb-old  # 旧世界包（loongarch64，交叉，首次自动下载 loongnix gcc8）
 make deb-dkms-new / deb-dkms-old  # 同上的 dkms 包
+make ohos-patch-tar  # 打包 OpenHarmony 板级补丁 tar（给 OHOS 开发者集成，不含镜像）
 make clean    # 清理编译产物
 make debug    # 仅调试版 (liblasx2lsx_dbg.so)
 make profile  # 性能分析版 (liblasx2lsx_profile.so)
@@ -78,6 +79,7 @@ make profile  # 性能分析版 (liblasx2lsx_profile.so)
 
 `.github/workflows/build-dkms-deb.yml` 在 `debian:trixie` 容器内自动产出两个 dkms 包（推 `v*` tag 或手动 `workflow_dispatch` 触发）：
 - 产物 `liblasx2lsx-dkms_*_loong64.deb`（新世界）与 `liblasx2lsx-dkms_*_loongarch64.deb`（旧世界），始终上传 artifact，打 tag 时同时附到同名 Release
+- OpenHarmony 板级补丁 `liblasx2lsx-ohos-patch_*.tar.gz`（新世界）同样随 `v*` tag 一并构建并附到 Release
 - 交叉编译器版本不固定：由 `tools/cross_toolchain.sh` 探测（`gcc`/`as` 取本机最高可用版本，CI 用 `apt` 模式按 gcc-15→14→13 探测安装），`gcc-14-...` 仅作回落
 
 ### 新旧世界构建
@@ -178,19 +180,7 @@ sudo dpkg -i liblasx2lsx-dkms_1.0.1+<YYYYMMDD>.git<gitshort>_all.deb
 ./your_lasx_binary
 ```
 
-#### 银河麒麟 V11（kysec/ostree）安装与内核升级
-
-- 包内新增 `dkms.post_install` hook，通过 `dkms.conf` 的 `POST_INSTALL` 在每次 DKMS 安装
-  （包括内核升级触发的 autoinstall）后为 `/lib/modules/<kver>/updates/dkms/lasx2lsx.ko`
-  设置 `kysec exectl=verified`，使 ksaf 允许模块加载；`postinst` 会遍历所有带 headers 的内核
-  构建并做标签兜底设置。
-- Normal Mode 下 `/usr`、`/lib/modules` 只读，且本地未签名 deb 会被 Kylin dpkg 签名插件拒绝；
-  安装/卸载需进入正式维护模式（`mm-cli -o` + 重启），完成后 `mm-cli -c -a` + 重启回 Normal Mode。
-  若安装本地未签名 deb，按需临时注释 `/etc/dpkg/dpkg.cfg` 的
-  `allow-kylinsign`/`verify-kylinsign` 两行，dpkg 完成后立即恢复并核对 md5。
-- 验证：`dkms status` 对当前/新内核显示 `installed`；
-  `kysec_get -n exectl /lib/modules/$(uname -r)/updates/dkms/lasx2lsx.ko` 为 `verified`；
-  重启后 `systemctl status lasx2lsx`、`lsmod | grep lasx2lsx` 正常，并运行 `kmod/tests/` 全套测试。
+> 银河麒麟 V11（kysec/ostree）需在维护模式安装并处理 kysec 标签，详见 [doc/kylin_v11_dkms.md](doc/kylin_v11_dkms.md)。
 
 可通过 sysfs 动态调整翻译模式或查看运行统计：
 
@@ -218,6 +208,17 @@ sudo ./kmod/tests/test_lasx_fork --disable-runtime
 sudo rmmod lasx2lsx
 ```
 
+### OpenHarmony 内核内建集成（无独立 ko）
+
+OpenHarmony 2K3000 通过板级补丁进入内核构建树，以 `CONFIG_LASX2LSX=y` 直接内建进 `vmlinux.efi`，开机自动生效，无需 DKMS、独立 `.ko` 或 `LD_PRELOAD`，无 vermagic/签名/init 时序问题。
+
+- 内核配置：需开启 `CONFIG_KALLSYMS_ALL=y` 与 `CONFIG_LASX2LSX=y`（`2k3000_defconfig` 中配置）；
+- 源码同步：`make ohos-tree-sync` 将 `kmod/` 主源同步到板级补丁目录并校验 md5，`make ohos-tree-check` 只校验双份漂移；
+- 验证判据：`/proc/kallsyms` 可检索到 lasx2lsx 内建符号；`/sys/module/lasx2lsx/parameters` 存在且 `sim_3a6000=N`；`lsmod` 无独立 `lasx2lsx` 模块。
+- 分发包：`make ohos-patch-tar` 生成 `liblasx2lsx-ohos-patch_*.tar.gz`，或从 GitHub Release 下载；解压到板级 `patch/` 目录并按包内 README 添加两行/一行配置即可集成。
+
+完整的分发方式、目录布局、构建挂载、回滚与验证要点见 [doc/ohos_kernel_integration.md](doc/ohos_kernel_integration.md)。
+
 ## 测试
 
 ```bash
@@ -244,8 +245,11 @@ tools/                # 辅助脚本
 tests/                # 单元测试
 random_test/          # 随机测试框架（703 条指令）
 doc/
-├── development.md    # 开发者文档：架构、调试、改进方向
-└── ...               # 其他技术文档
+├── development.md             # 开发者文档：架构、调试、改进方向
+├── kylin_v11_dkms.md          # 银河麒麟 V11 DKMS/kysec 安装与内核升级
+├── ohos_kernel_integration.md # OpenHarmony 内核内建集成
+├── kmod_musl_probe.md         # kmod + musl 指令探针与调试
+└── ...                        # 其他技术文档
 ```
 
 ## 开发者参考
@@ -253,6 +257,9 @@ doc/
 详细的架构说明、调试方法和已知 Bug 模式见：
 
 - [doc/development.md](doc/development.md) — 开发者文档
+- [doc/kylin_v11_dkms.md](doc/kylin_v11_dkms.md) — 银河麒麟 V11 安装与内核升级
+- [doc/ohos_kernel_integration.md](doc/ohos_kernel_integration.md) — OpenHarmony 内核内建集成
+- [doc/kmod_musl_probe.md](doc/kmod_musl_probe.md) — kmod + musl 探针与调试
 
 ## 许可
 
