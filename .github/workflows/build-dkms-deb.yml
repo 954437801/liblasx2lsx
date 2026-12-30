@@ -61,9 +61,43 @@ jobs:
           path: liblasx2lsx-dkms_*_${{ matrix.arch }}.deb
           if-no-files-found: error
 
+  build-ohos-patch:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    timeout-minutes: 15
+    steps:
+      - name: 安装构建依赖（Debian）
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            git make curl xz-utils ca-certificates python3
+      - uses: actions/checkout@v4
+      - name: 允许容器内 root 访问工作区 git（否则包版本会变成 gitnogit）
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: 探测并安装新世界交叉工具链（OpenHarmony 仅用新世界）
+        run: |
+          tools/cross_toolchain.sh apt
+          "$(tools/cross_toolchain.sh gcc)" --version | head -1
+      - name: 构建 OpenHarmony 板级补丁 tar
+        run: make ohos-patch-tar
+      - name: 校验产物
+        run: |
+          set -eu
+          ls -l liblasx2lsx-ohos-patch_*.tar.gz liblasx2lsx-ohos-patch_*.sha256
+          tar -tzf liblasx2lsx-ohos-patch_*.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ohos-patch
+          path: |
+            liblasx2lsx-ohos-patch_*.tar.gz
+            liblasx2lsx-ohos-patch_*.sha256
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, build-ohos-patch]
     runs-on: ubuntu-24.04
     container: debian:trixie      # 与 build 同一环境，宿主不参与
     env:
@@ -84,9 +118,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" dist/*.deb --clobber
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" dist/*.deb dist/*.tar.gz dist/*.sha256 --clobber
           else
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" dist/*.deb --verify-tag \
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" dist/*.deb dist/*.tar.gz dist/*.sha256 --verify-tag \
               --title "$GITHUB_REF_NAME" \
-              --notes "LASX 模拟 dkms 包：新世界 loong64 / 旧世界 loongarch64"
+              --notes "LASX 模拟 dkms 包：新世界 loong64 / 旧世界 loongarch64 + OpenHarmony 板级补丁 tar"
           fi
