@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config LASX2LSX
+	tristate "LASX to LSX emulation runtime (lasx2lsx)"
+	depends on LOONGARCH
+	help
+	  Kernel-side LASX (256-bit SIMD) interception and translation to
+	  LSX (128-bit SIMD) for 3B6000M / 2K3000 class CPUs, which only
+	  implement LSX.  The module redirects trapped LASX instructions to
+	  an in-memory runtime (lasx_rt) that reimplements them with LSX
+	  instructions, making binaries built with LASX optimizations run
+	  on LSX-only hardware.
+
+	  If unsure, say N.

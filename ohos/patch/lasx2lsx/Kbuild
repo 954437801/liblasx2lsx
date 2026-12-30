@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-$(CONFIG_LASX2LSX) += lasx2lsx.o
+lasx2lsx-y := lasx2lsx_kmod.o lasx_entry.o lasx_rt_blob.o
+
+# lasx_rt_blob.S 用 .incbin 嵌入 lasx_rt.bin；内核构建系统不跟踪 .incbin
+# 的文件依赖，不显式声明会导致改 rt 后 blob.o 不重编、ko 静默带旧 blob。
+$(obj)/lasx_rt_blob.o: $(obj)/lasx_rt.bin
+
+ccflags-y := -I$(srctree)/$(src) -g0
+asflags-y := -Wa,-I$(srctree)/$(src)
