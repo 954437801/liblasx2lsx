@@ -157,8 +157,7 @@ hdc shell insmod /data/local/tmp/lasx2lsx.ko
 面向 OHOS 开发者，仓库提供可直接集成的板级补丁分发包，无需 clone 本仓库：
 
 - 包名：`liblasx2lsx-ohos-patch_<version>.tar.gz`（`<version>` 与 DKMS deb 版本一致，
-  形如 `<tag 版本>+<YYYYMMDD>.git<hash>`，其中 `<tag 版本>` 为 `v*` tag 名去掉 `v`），
-  另附 `.sha256` 校验文件；
+  形如 `<tag 版本>+<YYYYMMDD>.git<hash>`，其中 `<tag 版本>` 为 `v*` tag 名去掉 `v`）；
 - 目录结构（tar 顶层为 `lasx2lsx/`，便于解压到板级 `patch/` 目录）：
 
   ```
@@ -171,8 +170,8 @@ hdc shell insmod /data/local/tmp/lasx2lsx.ko
   ```
 
 - 获取方式：
-  - 本地构建：`make ohos-patch-tar`（输出 `liblasx2lsx-ohos-patch_<version>.tar.gz` 与 `.sha256`）；
-  - GitHub Release：`v*` tag 触发 CI 自动构建，tar 随同名 Release 发布，可直接下载。
+  - 本地构建：`make ohos-patch-tar`（输出 `liblasx2lsx-ohos-patch_<version>.tar.gz`）；
+  - GitHub Release：`v*` tag 触发 CI 自动构建，tar 随同名 Release 发布 ，可直接下载（Release 页面自带 SHA256 摘要）。
 - 集成：解压后复制到 `device/board/loongson/2k3000/kernel/patch/lasx2lsx/`，
   按包内 `README.md` 添加 `build_kernel.sh` 两行与 `2k3000_defconfig` 一行即可（详见第 3、4 节）。
 - 与 `make ohos-tree-sync` 的关系：tar 用于首次交付或离线分发；`ohos-tree-sync` 用于已有
