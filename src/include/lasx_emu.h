@@ -19,10 +19,18 @@
 
 #include <ucontext.h>
 
+#ifndef LIBLASX2LSX_VERSION
 #define LIBLASX2LSX_VERSION "1.0.1"
+#endif
+#ifndef LIBLASX2LSX_VERSION_MAJOR
 #define LIBLASX2LSX_VERSION_MAJOR 1
+#endif
+#ifndef LIBLASX2LSX_VERSION_MINOR
 #define LIBLASX2LSX_VERSION_MINOR 0
+#endif
+#ifndef LIBLASX2LSX_VERSION_PATCH
 #define LIBLASX2LSX_VERSION_PATCH 1
+#endif
 
 const char *lasx_version(void);
 int do_lasx_emu(ucontext_t *uc, unsigned int instr);

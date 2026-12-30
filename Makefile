@@ -48,7 +48,7 @@ NEW_WCFLAGS := -DCONFIG_LOONGARCH_NEW_WORLD -DFRECIPE -mfrecipe -Wno-array-bound
 $(GCC8_CC):
 	tools/fetch_gcc8.sh "$(GCC8_DIR)"
 
-CFLAGS = -Wall -fPIC -O2 -ffunction-sections -fdata-sections $(WORLD_CFLAGS) -Wno-strict-aliasing -Wno-aggressive-loop-optimizations -mlsx -ftls-model=initial-exec -Isrc/include
+CFLAGS = -Wall -fPIC -O2 -ffunction-sections -fdata-sections $(WORLD_CFLAGS) -Wno-strict-aliasing -Wno-aggressive-loop-optimizations -mlsx -ftls-model=initial-exec -Isrc/include $(VERSION_CFLAGS)
 DBG_CFLAGS = -Wall -fPIC -O0 -g -ffunction-sections -fdata-sections $(WORLD_CFLAGS) -Wno-strict-aliasing -Wno-aggressive-loop-optimizations -mlsx -ftls-model=initial-exec -Isrc/include
 QEMU = qemu-loongarch64-static
 QEMU_CPU = -cpu la464,lasx=off
@@ -503,9 +503,21 @@ $(SRC_DIR)/lagoon.o: $(SRC_DIR)/lagoon.c $(HDRS)
 
 # .deb packaging
 #
-# Library file version: the installed shared object is liblasx2lsx.so.1.0.1.
-# Keep this in sync with LIBLASX2LSX_VERSION in src/include/lasx_emu.h.
-LIB_VERSION = 1.0.1
+# 基础版本号：优先取发布 tag（v1.0.2 -> 1.0.2）；CI 由 tag 名派生后通过
+# TAG_VERSION 传入，本地在 tag 提交上构建时自动回退到精确匹配的 v* tag；
+# 都不存在时用源码默认值（与 lasx_emu.h 中宏默认值保持一致）。
+# 安装的共享库名为 liblasx2lsx.so.<LIB_VERSION>。
+DEFAULT_LIB_VERSION = 1.0.1
+TAG_VERSION ?= $(shell git describe --tags --exact-match --match 'v[0-9]*' 2>/dev/null | sed 's/^v//')
+LIB_VERSION ?= $(or $(TAG_VERSION),$(DEFAULT_LIB_VERSION))
+# 版本宏注入：编译期版本以 LIB_VERSION 为准（lasx_version() 与库文件名一致）
+LIB_VER_MAJOR := $(word 1,$(subst ., ,$(LIB_VERSION)))
+LIB_VER_MINOR := $(word 2,$(subst ., ,$(LIB_VERSION)))
+LIB_VER_PATCH := $(or $(shell echo '$(LIB_VERSION)' | sed -n 's/^[0-9]*\.[0-9]*\.\([0-9]*\).*/\1/p'),0)
+VERSION_CFLAGS := -DLIBLASX2LSX_VERSION=\"$(LIB_VERSION)\" \
+                  -DLIBLASX2LSX_VERSION_MAJOR=$(LIB_VER_MAJOR) \
+                  -DLIBLASX2LSX_VERSION_MINOR=$(LIB_VER_MINOR) \
+                  -DLIBLASX2LSX_VERSION_PATCH=$(LIB_VER_PATCH)
 
 # Package version: shown by dpkg -l, used by the .deb names, control Version,
 # DKMS source dir and PACKAGE_VERSION: <LIB_VERSION>+<build date>.git<hash>[.dirty]
@@ -532,6 +544,12 @@ deb: $(TARGET)
 	ln -sf $(TARGET).$(LIB_VERSION) debian/pkg/usr/lib/$(TARGET).1
 	ln -sf $(TARGET).1 debian/pkg/usr/lib/$(TARGET)
 	cp $(INCLUDE_DIR)/lasx_emu.h debian/pkg/usr/include/
+	sed -i \
+	        -e 's/^#define LIBLASX2LSX_VERSION ".*"/#define LIBLASX2LSX_VERSION "$(LIB_VERSION)"/' \
+	        -e 's/^#define LIBLASX2LSX_VERSION_MAJOR .*/#define LIBLASX2LSX_VERSION_MAJOR $(LIB_VER_MAJOR)/' \
+	        -e 's/^#define LIBLASX2LSX_VERSION_MINOR .*/#define LIBLASX2LSX_VERSION_MINOR $(LIB_VER_MINOR)/' \
+	        -e 's/^#define LIBLASX2LSX_VERSION_PATCH .*/#define LIBLASX2LSX_VERSION_PATCH $(LIB_VER_PATCH)/' \
+	        debian/pkg/usr/include/lasx_emu.h
 	cp debian/copyright debian/pkg/usr/share/doc/$(TARGET:.so=)/copyright
 	sed '1s/([^)]*)/($(DEB_VERSION))/' debian/changelog \
 		> debian/pkg/usr/share/doc/$(TARGET:.so=)/changelog
