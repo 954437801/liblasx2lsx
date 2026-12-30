@@ -345,11 +345,11 @@ char* strstr(const char* haystack, const char* needle)
 /* Lock-protected arena for lagoon_label_t temporary arrays */
 static uint8_t rt_heap[65536] __attribute__((aligned(16)));
 static size_t rt_heap_off = 0;
-static int rt_heap_lock_word = 0;
+static volatile int rt_heap_lock_word = 0;
 
 static inline void heap_lock(void)
 {
-    int* mem = &rt_heap_lock_word;
+    int* mem = (int*)&rt_heap_lock_word;
     __asm__ volatile("1:\n\t"
                      "ori $t1, $zero, 1\n\t"
                      "amswap_db.w $t0, $t1, %0\n\t"
@@ -400,7 +400,11 @@ void* realloc(void* ptr, size_t new_size)
     return np;
 }
 
-/* Freestanding dladdr() via /proc/self/maps for fragment pattern matching */
+/* Freestanding dladdr() via /proc/self/maps for fragment pattern matching.
+ * dli_fname_buf is a single static buffer: the only caller,
+ * lasx_emu_create_interpret_fragment(), holds interpret_lock across dladdr()
+ * and the subsequent pattern match, so concurrent trap threads are
+ * serialized and cannot clobber each other's filename. */
 static char dli_fname_buf[256];
 
 static int parse_hex_u64(const char** pp, uint64_t* out)
@@ -536,6 +540,359 @@ struct synth_ucontext {
 } __attribute__((aligned(16)));
 #endif
 
+/* ==== BEGIN fn=rt_fault_probe ==== */
+/* Diagnostic: catch SIGSEGV in the target process, log the fault address and
+ * raw ucontext to /data/local/tmp/rt_fault.log, then chain to the previous
+ * handler (crashpad) so crash behaviour is unchanged.  Uses only raw syscalls
+ * (async-signal-safe). */
+#define NR_LOONGARCH_OPENAT 56
+#define NR_LOONGARCH_WRITE 64
+#define NR_LOONGARCH_CLOSE 57
+#define NR_LOONGARCH_RT_SIGACTION 134
+#define O_WRONLY 1
+#define O_CREAT 64
+#define O_APPEND 1024
+
+struct rt_old_sa {
+    unsigned long handler; /* union: sa_handler / sa_sigaction */
+    unsigned long flags;
+    unsigned long restorer;
+    unsigned long mask;
+};
+
+static struct rt_old_sa rt_prev_sa[2]; /* [0]=SIGSEGV, [1]=SIGBUS */
+
+static struct rt_old_sa *rt_prev_of(int sig)
+{
+    return &rt_prev_sa[sig == 7 ? 1 : 0];
+}
+
+/* Loop guard: a fault that the previous handler cannot resolve (crashpad
+ * restores the original frame) re-traps at the same pc forever; without a
+ * cap this escalates to a kernel Fatal exception (observed: 17 identical
+ * rt-faults within 1ms -> panic).  Repeat counts are tracked per-thread
+ * inside a fixed window anchored at the first fault (not refreshed per
+ * fault) so that slow, recoverable faults at the same pc can never
+ * accumulate into a false skip, while faults in other threads can neither
+ * reset nor inflate a thread's in-progress count: >=3 skips the trapping
+ * instruction via the ucontext pc, >=5 terminates the process (user death
+ * beats kernel panic).  Field observation: the real loop re-traps every
+ * ~60us, so 10ms covers it with a huge margin. */
+#define RT_FAULT_NSLOT 8
+#define RT_FAULT_WIN_NS 10000000UL
+
+struct rt_fault_slot {
+    unsigned long tid;
+    unsigned long pc;
+    int hits;
+    unsigned long long win_start_ns; /* first fault of the window, not refreshed */
+};
+
+static struct rt_fault_slot rt_fault_tbl[RT_FAULT_NSLOT];
+
+/* Serialize probe (re)installation: concurrent trap threads may both notice
+ * an app-replaced handler and race on rt_prev_sa / rt_sigaction. */
+static volatile int rt_probe_lock_word = 0;
+static inline void rt_probe_lock(void)
+{
+    int* mem = (int*)&rt_probe_lock_word;
+    __asm__ volatile("1:\n\t"
+                     "ori $t1, $zero, 1\n\t"
+                     "amswap_db.w $t0, $t1, %0\n\t"
+                     "bnez $t0, 1b\n\t"
+                     :
+                     : "r"(mem)
+                     : "memory", "$t0", "$t1");
+}
+
+static inline void rt_probe_unlock(void)
+{
+    __asm__ volatile("dbar 0" ::: "memory");
+    rt_probe_lock_word = 0;
+    __asm__ volatile("dbar 0" ::: "memory");
+}
+
+static unsigned long long rt_fault_now_ns(void)
+{
+    struct {
+        long long sec;
+        long long nsec;
+    } ts;
+
+    if (raw_syscall6(113, 1, (long)&ts, 0, 0, 0, 0) != 0)
+        return 0; /* unknown time: fall back to an unwindowed count */
+    return (unsigned long long)ts.sec * 1000000000UL
+         + (unsigned long long)ts.nsec;
+}
+
+static void rt_fault_die(int sig)
+{
+    struct rt_old_sa dfl;
+    dfl.handler = 0; /* SIG_DFL */
+    dfl.flags = 0;
+    dfl.restorer = 0;
+    dfl.mask = 0;
+    raw_syscall4(NR_LOONGARCH_RT_SIGACTION, sig, (long)&dfl, 0L, 8L);
+    *(volatile unsigned long *)0 = 0;
+}
+
+static void rt_fault_probe(int sig, void *info, void *uctx)
+{
+    /* Per-thread stack buffer.  A static buffer raced across concurrently
+     * faulting threads; the old stack-sharing corruption came from the
+     * pre-fix tctx ping-pong, not from this frame.  With the per-thread tctx
+     * (60KB private rt stack / user stack) a 600-byte local is safe.  The
+     * handler is also installed with SA_ONSTACK so an app altstack is used
+     * when present. */
+    char buf[600];
+    int n = 0;
+    const char *p;
+    int fd;
+    unsigned long addr = 0;
+    unsigned long pc = 0;
+    int hits;
+    int i;
+
+    /* si_addr sits at siginfo offset16 on Linux64 */
+    if (info)
+        addr = *(unsigned long *)((char *)info + 16);
+
+    /* sc_pc at +176 in the kernel new-world frame (same offset the kernel
+     * side uses for the fault hypercall report). */
+    if (uctx)
+        pc = *(unsigned long *)((char *)uctx + 176);
+
+    {
+        unsigned long tid = (unsigned long)raw_syscall6(178, 0, 0, 0, 0, 0, 0);
+        unsigned long long now = rt_fault_now_ns();
+        struct rt_fault_slot *slot = 0;
+        int k;
+
+        for (k = 0; k < RT_FAULT_NSLOT; k++) {
+            struct rt_fault_slot *c;
+
+            c = &rt_fault_tbl[(tid + (unsigned long)k) & (RT_FAULT_NSLOT - 1)];
+            if (c->tid == tid) {
+                slot = c;
+                break;
+            }
+        }
+        if (!slot) {
+            /* No free tid==0 slot survives the first fault (tids never go
+             * back to 0), so evict the oldest window instead of hashing:
+             * hashing may clobber a slot whose count is still accumulating. */
+            struct rt_fault_slot *free_slot = 0;
+            struct rt_fault_slot *oldest = &rt_fault_tbl[0];
+
+            for (k = 0; k < RT_FAULT_NSLOT; k++) {
+                struct rt_fault_slot *c = &rt_fault_tbl[k];
+
+                if (c->tid == 0) {
+                    free_slot = c;
+                    break;
+                }
+                if (c->win_start_ns < oldest->win_start_ns)
+                    oldest = c;
+            }
+            slot = free_slot ? free_slot : oldest;
+        }
+
+        if (slot->tid == tid && slot->pc == pc &&
+            (now == 0 || slot->win_start_ns == 0 ||
+             now - slot->win_start_ns < RT_FAULT_WIN_NS)) {
+            hits = ++slot->hits;
+        } else {
+            slot->tid = tid;
+            slot->pc = pc;
+            slot->hits = 1;
+            slot->win_start_ns = now;
+            hits = 1;
+        }
+    }
+
+    /* Escalation guard: same pc faulting >=5 times means nothing resolves
+     * it -- terminate this process instead of looping into a kernel panic. */
+    if (hits >= 5) {
+        {
+            register unsigned long r_a0 __asm__("$a0") = 0xdead0000UL + (unsigned long)hits;
+            register unsigned long r_a1 __asm__("$a1") = (unsigned long)uctx;
+            register unsigned long r_a7 __asm__("$a7") = LASX_HCALL_FAULT_MAGIC;
+            __asm__ volatile(".word 0x00000000\n\tibar 0"
+                             : "+r"(r_a0) : "r"(r_a1), "r"(r_a7) : "memory", "$t0", "$t1", "$t2", "$t3", "$t4", "$t5", "$t6", "$t7", "$t8");
+        }
+        rt_fault_die(sig);
+        return;
+    }
+
+    p = "[rt-fault] si_addr=0x";
+    while (*p) buf[n++] = *p++;
+    for (i = 15; i >= 0; i--) {
+        int nib = (int)((addr >> (i * 4)) & 0xf);
+        buf[n++] = nib < 10 ? '0' + nib : 'a' + nib - 10;
+    }
+    buf[n++] = ' ';
+    p = "uctx=";
+    while (*p) buf[n++] = *p++;
+    for (i = 0; i < 64; i++) { /* first 64 bytes of ucontext as hex */
+        int b = ((unsigned char *)uctx)[i];
+        buf[n++] = "0123456789abcdef"[b >> 4];
+        buf[n++] = "0123456789abcdef"[b & 0xf];
+    }
+    buf[n++] = '\n';
+
+    fd = (int)raw_syscall6(NR_LOONGARCH_OPENAT, -100L,
+                           (long)"/data/local/tmp/rt_fault.log",
+                           O_WRONLY | O_CREAT | O_APPEND, 0644, 0, 0);
+    if (fd >= 0) {
+        raw_syscall3(NR_LOONGARCH_WRITE, fd, (long)buf, n);
+        raw_syscall1(NR_LOONGARCH_CLOSE, fd);
+    }
+
+    /* Escalation guard part 2: same pc faulting >=3 times -- skip the
+     * trapping instruction by rewriting the pc in the signal frame that
+     * sigreturn will restore, and do NOT chain (the previous handler would
+     * just restore the original frame and re-trap). */
+    if (hits >= 3) {
+        if (uctx)
+            *(unsigned long *)((char *)uctx + 176) = pc + 4;
+        {
+            static const char mark[] = "[rt-fault] loop-skip pc+4\n";
+            fd = (int)raw_syscall6(NR_LOONGARCH_OPENAT, -100L,
+                                   (long)"/data/local/tmp/rt_fault.log",
+                                   O_WRONLY | O_CREAT | O_APPEND, 0644, 0, 0);
+            if (fd >= 0) {
+                raw_syscall3(NR_LOONGARCH_WRITE, fd, (long)mark, sizeof(mark) - 1);
+                raw_syscall1(NR_LOONGARCH_CLOSE, fd);
+            }
+        }
+        {
+            register unsigned long r_a0 __asm__("$a0") = addr; /* si_addr */
+            register unsigned long r_a1 __asm__("$a1") = (unsigned long)uctx;
+            register unsigned long r_a7 __asm__("$a7") = LASX_HCALL_FAULT_MAGIC;
+            __asm__ volatile(".word 0x00000000\n\tibar 0"
+                             : "+r"(r_a0) : "r"(r_a1), "r"(r_a7) : "memory", "$t0", "$t1", "$t2", "$t3", "$t4", "$t5", "$t6", "$t7", "$t8");
+        }
+        return;
+    }
+
+    /* Report to the kernel via the fault hypercall (dmesg), which works even
+     * when the app sandbox blocks the file write above. */
+    {
+        register unsigned long r_a0 __asm__("$a0") = addr; /* si_addr -> regs[4] */
+        register unsigned long r_a1 __asm__("$a1") = (unsigned long)uctx;
+        register unsigned long r_a7 __asm__("$a7") = LASX_HCALL_FAULT_MAGIC;
+        __asm__ volatile(".word 0x00000000\n\tibar 0"
+                         : "+r"(r_a0) : "r"(r_a1), "r"(r_a7) : "memory", "$t0", "$t1", "$t2", "$t3", "$t4", "$t5", "$t6", "$t7", "$t8");
+    }
+
+    /* Chain to the previous handler if one was installed (e.g. crashpad).
+     * handler==0 is SIG_DFL and handler==1 is SIG_IGN: neither is callable
+     * (ignoring SIGSEGV/BUS is not permitted by the kernel anyway), so both
+     * fall through to the restore-default-and-re-fault path below. */
+    {
+        struct rt_old_sa *prev = rt_prev_of(sig);
+
+        if (prev->handler > 1) {
+            if (prev->flags & 4UL) /* SA_SIGINFO */
+                ((void (*)(int, void *, void *))prev->handler)(sig, info, uctx);
+            else
+                ((void (*)(int))prev->handler)(sig);
+            return;
+        }
+    }
+
+    /* No previous handler: restore SIG_DFL and re-fault to die. */
+    {
+        struct rt_old_sa dfl;
+        dfl.handler = 0; /* SIG_DFL */
+        dfl.flags = 0;
+        dfl.restorer = 0;
+        dfl.mask = 0;
+        raw_syscall4(NR_LOONGARCH_RT_SIGACTION, sig, (long)&dfl, 0L, 8L);
+        *(volatile unsigned long *)0 = 0;
+    }
+}
+
+static long rt_fault_probe_install_one(int sig)
+{
+    struct rt_old_sa act;
+    struct rt_old_sa cur;
+    long ret;
+
+    /* SA_SIGINFO | SA_NODEFER | SA_ONSTACK: NODEFER lets a fault inside this
+     * handler nest; ONSTACK lets the kernel switch to the app's sigaltstack
+     * (when registered) just like the original crash handler expects. */
+    act.handler = (unsigned long)rt_fault_probe;
+    act.flags = 4UL | 0x40000000UL | 0x08000000UL;
+    act.restorer = 0;
+    act.mask = 0;
+
+    rt_probe_lock();
+
+    /* Query first: when our probe is already the current handler (e.g. a
+     * concurrent reinstall for the other signal), install without touching
+     * the saved previous disposition, otherwise we would overwrite it with
+     * ourselves and chain into a self-recursion. */
+    if (raw_syscall4(NR_LOONGARCH_RT_SIGACTION, sig, 0L, (long)&cur, 8L) == 0 &&
+        cur.handler == (unsigned long)rt_fault_probe) {
+        ret = raw_syscall4(NR_LOONGARCH_RT_SIGACTION, sig, (long)&act, 0L, 8L);
+        rt_probe_unlock();
+        return ret;
+    }
+
+    ret = raw_syscall4(NR_LOONGARCH_RT_SIGACTION, sig, (long)&act,
+                       (long)rt_prev_of(sig), 8L);
+    rt_probe_unlock();
+    return ret;
+}
+
+static void rt_fault_probe_install(void)
+{
+    long ret;
+    long ret_bus;
+    long tid;
+
+    /* Per-signal previous dispositions: an app that only installs a SIGBUS
+     * handler must not have its SIGSEGV slot populated with the SIGBUS one
+     * (and vice versa) -- chaining would then invoke the wrong handler. */
+    ret = rt_fault_probe_install_one(11 /* SIGSEGV */);
+    ret_bus = rt_fault_probe_install_one(7 /* SIGBUS */);
+    if (ret == 0)
+        ret = ret_bus;
+    tid = raw_syscall6(178 /* gettid */, 0, 0, 0, 0, 0, 0);
+    /* Report the install (and its result) to the kernel log so we can tell
+     * whether the probe reached the crashing process.  $a4 = tid, $a5 = ret. */
+    {
+        register unsigned long r_a0 __asm__("$a0") = (unsigned long)tid;
+        register unsigned long r_a1 __asm__("$a1") = (unsigned long)ret;
+        register unsigned long r_a7 __asm__("$a7") = LASX_HCALL_PROBE_MAGIC;
+        __asm__ volatile(".word 0x00000000\n\tibar 0"
+                         : "+r"(r_a0) : "r"(r_a1), "r"(r_a7) : "memory", "$t0", "$t1", "$t2", "$t3", "$t4", "$t5", "$t6", "$t7", "$t8");
+    }
+}
+/* ==== END fn=rt_fault_probe ==== */
+
+/* ==== BEGIN fn=rt_probe_ensure ==== */
+/* Re-assert the fault probe on every trap: after fork the child inherits
+ * rt_init_state==2 (so ensure_rt_initialized skips installation) while its
+ * crashpad client installs its own SIGSEGV/SIGBUS handlers, silently
+ * replacing ours.  Query and reinstall whenever that happened. */
+static void rt_probe_ensure(void)
+{
+    struct rt_old_sa cur;
+
+    /* Reinstall each signal independently: a SIGBUS-only replacement must
+     * not lead to a SIGSEGV reinstall (which would clobber the saved SIGSEGV
+     * previous handler with our own probe). */
+    if (raw_syscall4(NR_LOONGARCH_RT_SIGACTION, 11 /* SIGSEGV */, 0L, (long)&cur, 8L) == 0 &&
+        cur.handler != (unsigned long)rt_fault_probe)
+        rt_fault_probe_install_one(11 /* SIGSEGV */);
+    if (raw_syscall4(NR_LOONGARCH_RT_SIGACTION, 7 /* SIGBUS */, 0L, (long)&cur, 8L) == 0 &&
+        cur.handler != (unsigned long)rt_fault_probe)
+        rt_fault_probe_install_one(7 /* SIGBUS */);
+}
+/* ==== END fn=rt_probe_ensure ==== */
+
 static volatile int rt_init_state = 0;
 
 static void ensure_rt_initialized(void)
@@ -555,6 +912,7 @@ static void ensure_rt_initialized(void)
         use_lsx_intrinsics = 1;
         tp_offset = TP_SWAP_SENTINEL;
         lasx_init_interpret();
+        rt_fault_probe_install();
         __asm__ volatile("dbar 0" ::: "memory");
         rt_init_state = 2;
         __asm__ volatile("dbar 0" ::: "memory");
@@ -581,12 +939,14 @@ static void apply_mode_flags(uint32_t mflags)
     lasx_interpret_frag_opt = (mflags & LASX_KMODE_FRAG) ? 1 : 0;
 }
 
+/* ==== BEGIN fn=lasx_rt_handle_trap ==== */
 void lasx_rt_handle_trap(struct lasx_trap_frame* tf)
 {
     uintptr_t td_addr = (uintptr_t)tf + LASX_TD_OFFSET;
     set_scr2(td_addr);
 
     ensure_rt_initialized();
+    rt_probe_ensure();
 
     if (interpreter_entry)
         set_scr1((uint64_t)(uintptr_t)interpreter_entry);
@@ -645,6 +1005,13 @@ void lasx_rt_handle_trap(struct lasx_trap_frame* tf)
     bool can_jit = (tf->mode_flags != LASX_KMODE_PURE_EMU) && interpreter_entry != NULL && interpreter_entry_ptr != NULL && interpreter_entry_highwater != NULL &&
                    ((uintptr_t)interpreter_entry_ptr + 0x2000UL < (uintptr_t)interpreter_entry_highwater);
 
+    /* Publish the code-window bounds for the loop scanner's read clamping. */
+    {
+        thread_data_t* td = (thread_data_t*)td_addr;
+        td->code_lo = (unsigned long)tf->code_lo;
+        td->code_hi = (unsigned long)tf->code_hi;
+    }
+
     bool handled = false;
     if (can_jit && lasx_emu_create_interpret_fragment(&suc.uc)) {
         handled = true;
@@ -684,3 +1051,4 @@ void lasx_rt_handle_trap(struct lasx_trap_frame* tf)
         set_scr1((uint64_t)(uintptr_t)interpreter_entry);
     set_scr2(td_addr);
 }
+/* ==== END fn=lasx_rt_handle_trap ==== */

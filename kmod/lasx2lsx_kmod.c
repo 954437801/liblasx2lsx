@@ -63,6 +63,7 @@
 #include <asm/cpu-features.h>
 #include <asm/cpu-info.h>
 #include <asm/cpu.h>
+#include <asm/processor.h>
 #if __has_include(<asm/loongarch.h>)
 #include <asm/loongarch.h>
 #else
@@ -101,6 +102,36 @@ MODULE_PARM_DESC(sim_3a6000, "Enable 3A6000 LASX-disable simulation for verifica
 static char target_comm[TASK_COMM_LEN] = "";
 module_param_string(target_comm, target_comm, sizeof(target_comm), 0644);
 MODULE_PARM_DESC(target_comm, "Optional comm prefix filter (empty = all processes on 3B6000M/2K3000; required when sim_3a6000=1)");
+
+static int dbg_trap_limit = 64;
+module_param(dbg_trap_limit, int, 0644);
+MODULE_PARM_DESC(dbg_trap_limit, "Log the first N LASX traps (insn + base register) to dmesg (0 = off)");
+
+/* Runtime log gate for normal-operation paths.  0 (default) keeps dmesg
+ * silent except load/unload messages and rt-fault evidence; 1 adds key
+ * state events (alive-check, tctx-reclaim/skip/new, probe-installed);
+ * 2 adds high-frequency suspect prints (lasx-trap, still bounded by
+ * dbg_trap_limit, and r5-suspect).  Injection prints follow their own
+ * dbg_anomaly/dbg_misjudge switch. */
+static int dbg_log;
+module_param(dbg_log, int, 0644);
+MODULE_PARM_DESC(dbg_log, "Runtime log gate to dmesg: 0=off (default), 1=key state events, 2=all");
+
+/* Defense verification injections (box30 controlled tests):
+ *   dbg_anomaly=1  force stime mismatch -> exercises alive-anomaly conservative path
+ *                  (expected: anomaly print, judge-alive, reclaim blocked, probes PASS)
+ *   dbg_misjudge=1 force alive=false after real+double-check -> exercises in_rt
+ *                  reclaim-skip last line of defense (simulates field misjudge)
+ * Both default 0; only for verification, never enabled in production. */
+static int dbg_anomaly;
+module_param(dbg_anomaly, int, 0644);
+MODULE_PARM_DESC(dbg_anomaly, "Force stime mismatch in alive check (verify alive-anomaly conservative path)");
+static int dbg_misjudge;
+module_param(dbg_misjudge, int, 0644);
+MODULE_PARM_DESC(dbg_misjudge, "Force alive=false after checks (verify in_rt reclaim-skip defense, field misjudge simulation)");
+static int dbg_no_skip;
+module_param(dbg_no_skip, int, 0644);
+MODULE_PARM_DESC(dbg_no_skip, "Disable in_rt reclaim-skip check (with dbg_misjudge=1 reproduces field crash; verify skip necessity)");
 
 static bool enable_runtime = true;
 module_param(enable_runtime, bool, 0644);
@@ -238,10 +269,19 @@ module_param_cb(stat_tctx_reused, &ro_atomic_ops, &cnt_tctx_reused, 0444);
 module_param_cb(stat_sigill_passthrough, &ro_atomic_ops, &cnt_sigill_passthrough, 0444);
 module_param_cb(stat_hcall_patches, &ro_atomic_ops, &cnt_hcall_patches, 0444);
 
-/* Per-thread context tracking inside an injected mm_struct */
+/* Per-thread context tracking inside an injected mm_struct.
+ *
+ * Owner identity is kept as a reference to the thread's struct pid, not a
+ * numeric pid: task_pid_nr() is the init-namespace id while find_get_pid()
+ * resolves in current's active PID namespace.  ArkWeb render threads run in
+ * a child PID namespace, so the numeric pair (pid, start_time) never matched
+ * a live owner and two live threads ping-ponged on one 64KB tctx/stack.
+ * task_pid(current) is namespace-independent; get_pid() pins both the pid
+ * object and its number until the matching put_pid(). */
 struct lasx_tctx_node {
     struct list_head list;
-    pid_t pid;
+    struct pid* owner_pid;
+    pid_t pid; /* init-ns pid at claim time, diagnostic logs only */
     u64 start_time;
     unsigned long uaddr;
 };
@@ -256,6 +296,12 @@ struct lasx_mm_ctx {
     struct list_head tctx_list;
     struct mmu_notifier mn;
     bool mn_registered;
+    /* Cached VMA window of the last redirect: a steady-state run stays in
+     * the same code window, so the per-trap find_vma is only needed when
+     * the faulting pc escapes it.  A stale window (munmap/remap) only
+     * makes the loop-scanner clamp imprecise, never unsafe. */
+    u64 win_lo;
+    u64 win_hi;
 };
 
 static DEFINE_HASHTABLE(lasx_mm_hash, 8);
@@ -588,19 +634,32 @@ static struct lasx_mm_ctx* lookup_mm_ctx_rcu(struct mm_struct* mm)
     return NULL;
 }
 
+/* ==== BEGIN fn=free_mm_ctx_tctx_list ==== */
 static void free_mm_ctx_tctx_list(struct lasx_mm_ctx* mctx)
 {
     struct lasx_tctx_node *node, *tmp;
     unsigned long flags;
+    LIST_HEAD(dead);
 
     spin_lock_irqsave(&mctx->lock, flags);
     list_for_each_entry_safe(node, tmp, &mctx->tctx_list, list)
     {
         list_del(&node->list);
-        kfree(node);
+        list_add(&node->list, &dead);
     }
     spin_unlock_irqrestore(&mctx->lock, flags);
+
+    /* put_pid/kfree outside the spinlock: dropping the last struct pid ref can
+     * release the pid namespace, which must not happen IRQ-disabled. */
+    list_for_each_entry_safe(node, tmp, &dead, list)
+    {
+        list_del(&node->list);
+        put_pid(node->owner_pid);
+        node->owner_pid = NULL;
+        kfree(node);
+    }
 }
+/* ==== END fn=free_mm_ctx_tctx_list ==== */
 
 static void lasx_mn_release(struct mmu_notifier* mn, struct mm_struct* mm)
 {
@@ -813,25 +872,104 @@ static struct lasx_mm_ctx* get_or_create_mm_ctx(bool allow_inject)
     return mctx;
 }
 
-static bool is_tctx_owner_alive(struct mm_struct* mm, pid_t nr, u64 stime)
+/* ==== BEGIN fn=is_tctx_owner_alive ==== */
+static bool is_tctx_owner_alive(struct mm_struct* mm, struct pid* owner, pid_t nr, u64 stime)
 {
-    struct pid* pid_struct;
     struct task_struct* task;
     bool alive = false;
 
-    pid_struct = find_get_pid(nr);
-    if (!pid_struct)
+    if (!owner) {
+        if (dbg_log >= 1)
+            pr_err_ratelimited("lasx2lsx: alive-check nr=%d stime=%llx -> no-owner-pid\n", nr, (u64)stime);
         return false;
+    }
 
     rcu_read_lock();
-    task = pid_task(pid_struct, PIDTYPE_PID);
-    if (task && !(task->flags & PF_EXITING) && READ_ONCE(task->mm) == mm && task->start_time == stime) {
+    task = pid_task(owner, PIDTYPE_PID);
+    {
+        /* dbg_anomaly 注入：强制 stime 不匹配，走 alive-anomaly 保守判活路径 */
+        u64 stime_chk = dbg_anomaly ? (stime ^ 1UL) : stime;
+        if (!task || (task->flags & PF_EXITING)) {
+            /* 真死形态：pid 已 detach（task==NULL）或线程正在退出
+             * （PF_EXITING 后不再进用户态，其 rt 栈可安全回收） */
+            if (dbg_log >= 1)
+                pr_err_ratelimited("lasx2lsx: alive-check nr=%d stime=%llx -> task=%p exiting=%d\n",
+                                   nr, (u64)stime, task, task ? !!(task->flags & PF_EXITING) : -1);
+        } else if (READ_ONCE(task->mm) == mm && task->start_time == stime_chk) {
+            alive = true;
+        } else {
+        /* 活线程（非 exiting）但 mm/stime 不匹配：静态复查（OHOS linux-6.6
+         * 源码）start_time 仅 copy_process 一处赋值、同进程线程共享 mm，
+         * 两条件对活线程不应失败——出现即异常形态（现场取证点）。保守
+         * 按活处理：宁可泄漏一个节点，也不 reclaim 活线程正在使用/即将
+         * 使用的 rt 栈（tctx 乒乓 = 现场视频崩溃根因）。 */
+        if (dbg_log >= 1)
+            pr_err_ratelimited("lasx2lsx: alive-check nr=%d stime=%llx -> alive-anomaly mm_ok=%d stime_ok=%d task_mm=%p task_stime=%llx comm=%s/%d%s\n",
+                               nr, (u64)stime,
+                               READ_ONCE(task->mm) == mm, task->start_time == stime_chk,
+                               READ_ONCE(task->mm), (u64)task->start_time, task->comm, task->pid,
+                               dbg_anomaly ? " [injected]" : "");
         alive = true;
     }
+    }
     rcu_read_unlock();
-    put_pid(pid_struct);
+
+    /* Double-check: 保守复验一次（owner 引用已 pin 住 struct pid，pid_task 在
+     * RCU 下只会看到 detach/exiting 的真死；保留日志便于注入验证对照）。 */
+    if (!alive) {
+        bool alive2 = false;
+        rcu_read_lock();
+        task = pid_task(owner, PIDTYPE_PID);
+        /* 与主判定同构：task 存活且非 exiting 即按活处理
+         * （mm/stime 异常也判活，保守原则一致） */
+        if (task && !(task->flags & PF_EXITING)) {
+            alive2 = true;
+            if ((READ_ONCE(task->mm) != mm || task->start_time != stime) && dbg_log >= 1)
+                pr_err_ratelimited("lasx2lsx: alive-check nr=%d stime=%llx -> double-check alive-anomaly mm_ok=%d stime_ok=%d comm=%s/%d\n",
+                                   nr, (u64)stime, READ_ONCE(task->mm) == mm,
+                                   task->start_time == stime, task->comm, task->pid);
+        }
+        rcu_read_unlock();
+        if (alive2) {
+            if (dbg_log >= 1)
+                pr_err_ratelimited("lasx2lsx: alive-check nr=%d stime=%llx -> double-check rescued (transient miss)\n",
+                                   nr, (u64)stime);
+            alive = true;   /* 落到统一出口，接受 dbg_misjudge 覆盖 */
+        }
+    }
+    /* dbg_misjudge 注入：绕过全部检查与救援强制判死（模拟现场活线程误判，
+     * 压测 in_rt reclaim-skip 最后防线）；仅验证用，默认 0。 */
+    if (alive && dbg_misjudge) {
+        pr_err("lasx2lsx: alive-check nr=%d stime=%llx -> misjudge-forced alive=false (dbg_misjudge)\n",
+               nr, (u64)stime);
+        alive = false;
+    }
     return alive;
 }
+/* ==== END fn=is_tctx_owner_alive ==== */
+
+/* Whether the judged-dead owner still has a live task referencing its pid.
+ * no-pid/exiting deaths mean nobody can be executing in that rt stack
+ * anymore, so a lingering in_rt=ACTIVE there is orphaned state and the slot
+ * is safe to reclaim.  Only a live (misjudged) owner needs the reclaim-skip
+ * protection; skipping orphans forever would leak one 64KB node per such
+ * thread and crowd the 8-slot candidate window. */
+/* ==== BEGIN fn=tctx_owner_task_live ==== */
+static bool tctx_owner_task_live(struct pid* owner, u64 stime)
+{
+    struct task_struct* t;
+    bool live = false;
+
+    if (!owner)
+        return false;
+    rcu_read_lock();
+    t = pid_task(owner, PIDTYPE_PID);
+    if (t && !(t->flags & PF_EXITING) && t->start_time == stime)
+        live = true;
+    rcu_read_unlock();
+    return live;
+}
+/* ==== END fn=tctx_owner_task_live ==== */
 
 static int init_user_tctx(unsigned long uaddr, unsigned long rt_base, bool clear_td)
 {
@@ -849,33 +987,62 @@ static int init_user_tctx(unsigned long uaddr, unsigned long rt_base, bool clear
     return 0;
 }
 
-/* Look up, recycle from exited thread, or allocate 64KB per-thread context */
-static unsigned long get_or_create_tctx(struct lasx_mm_ctx* mctx)
+/* Read-only tctx lookup for diagnostic paths: enriching a log line must not
+ * allocate a 64KB tctx or reclaim someone else's node (that would mutate the
+ * state machine and the tctx-new/reclaim counters the defenses are verified
+ * with).  Returns 0 when no node matches the current thread. */
+/* ==== BEGIN fn=lookup_tctx ==== */
+static unsigned long lookup_tctx(struct lasx_mm_ctx* mctx)
 {
-    pid_t pid = task_pid_nr(current);
+    struct pid* owner = task_pid(current);
     u64 stime = current->start_time;
-    struct lasx_tctx_node *node, *reclaim = NULL;
+    struct lasx_tctx_node *node;
     unsigned long uaddr = 0;
     unsigned long flags;
 
     spin_lock_irqsave(&mctx->lock, flags);
     list_for_each_entry(node, &mctx->tctx_list, list)
     {
-        if (node->pid == pid && node->start_time == stime) {
+        if (node->owner_pid == owner && node->start_time == stime) {
             uaddr = node->uaddr;
             break;
         }
     }
     spin_unlock_irqrestore(&mctx->lock, flags);
+    return uaddr;
+}
+/* ==== END fn=lookup_tctx ==== */
 
+/* ==== BEGIN fn=get_or_create_tctx ==== */
+/* Look up, recycle from exited thread, or allocate 64KB per-thread context */
+static unsigned long get_or_create_tctx(struct lasx_mm_ctx* mctx)
+{
+    struct pid* owner = task_pid(current);
+    pid_t pid = task_pid_nr(current);
+    u64 stime = current->start_time;
+    struct lasx_tctx_node *node, *reclaim = NULL;
+    struct pid* self_ref;
+    unsigned long uaddr = 0;
+    unsigned long flags;
+
+    uaddr = lookup_tctx(mctx);
     if (uaddr)
         return uaddr;
 
+    if (!owner)
+        return (unsigned long)-EINVAL;
+    self_ref = get_pid(owner);
+    if (!self_ref)
+        return (unsigned long)-EINVAL;
+
     mutex_lock(&lasx_inject_mutex);
 
-    /* Re-check under mutex and collect up to 8 candidate slots to test liveness */
+    /* Re-check under mutex and collect up to 8 candidate slots to test liveness.
+     * Each candidate pins its owner's struct pid across the lock drop so the
+     * liveness check cannot observe a recycled pid number. */
     {
         struct lasx_tctx_node* cands[8];
+        struct pid* cand_owners[8];
         pid_t cand_pids[8];
         u64 cand_stimes[8];
         int n_cands = 0, i;
@@ -883,12 +1050,13 @@ static unsigned long get_or_create_tctx(struct lasx_mm_ctx* mctx)
         spin_lock_irqsave(&mctx->lock, flags);
         list_for_each_entry(node, &mctx->tctx_list, list)
         {
-            if (node->pid == pid && node->start_time == stime) {
+            if (node->owner_pid == owner && node->start_time == stime) {
                 uaddr = node->uaddr;
                 break;
             }
             if (n_cands < (int)ARRAY_SIZE(cands)) {
                 cands[n_cands] = node;
+                cand_owners[n_cands] = get_pid(node->owner_pid);
                 cand_pids[n_cands] = node->pid;
                 cand_stimes[n_cands] = node->start_time;
                 n_cands++;
@@ -897,27 +1065,58 @@ static unsigned long get_or_create_tctx(struct lasx_mm_ctx* mctx)
         spin_unlock_irqrestore(&mctx->lock, flags);
 
         if (uaddr) {
+            for (i = 0; i < n_cands; i++)
+                put_pid(cand_owners[i]);
+            put_pid(self_ref);
             mutex_unlock(&lasx_inject_mutex);
             return uaddr;
         }
 
         for (i = 0; i < n_cands; i++) {
-            if (!is_tctx_owner_alive(mctx->mm, cand_pids[i], cand_stimes[i])) {
-                reclaim = cands[i];
-                break;
+            u32 owner_in_rt = 0;
+            if (is_tctx_owner_alive(mctx->mm, cand_owners[i], cand_pids[i], cand_stimes[i]))
+                continue;
+            /* 判死但其 tctx 仍在 rt 执行中（in_rt!=NONE）且 owner 仍有活
+             * task（活线程误判的现场形态）：此时抢栈会直接破坏对方执行——
+             * 跳过该候选，让当前线程走 alloc 新节点。owner 已无活 task
+             *（真死/exiting）时 in_rt 残留必为孤儿状态，直接回收。
+             * dbg_no_skip=1 时旁路该防线（与 dbg_misjudge=1 联用复现现场
+             * 崩溃）。 */
+            if (!dbg_no_skip &&
+                tctx_owner_task_live(cand_owners[i], cand_stimes[i]) &&
+                get_user(owner_in_rt, &((struct lasx_trap_frame __user*)cands[i]->uaddr)->in_rt) == 0 &&
+                owner_in_rt != LASX_IN_RT_NONE) {
+                if (dbg_log >= 1)
+                    pr_err("lasx2lsx: tctx-reclaim-skip uaddr=%lx nr=%d in_rt=%u (owner judged dead but still in rt)\n",
+                           cands[i]->uaddr, cand_pids[i], owner_in_rt);
+                continue;
             }
+            reclaim = cands[i];
+            break;
         }
+        for (i = 0; i < n_cands; i++)
+            put_pid(cand_owners[i]);
     }
 
     if (reclaim) {
+        pid_t old_pid = reclaim->pid;
+        u64 old_stime = reclaim->start_time;
         if (init_user_tctx(reclaim->uaddr, mctx->rt_base, true) == 0) {
+            struct pid* old_owner;
             spin_lock_irqsave(&mctx->lock, flags);
+            old_owner = reclaim->owner_pid;
+            reclaim->owner_pid = self_ref;
             reclaim->pid = pid;
             reclaim->start_time = stime;
             uaddr = reclaim->uaddr;
             spin_unlock_irqrestore(&mctx->lock, flags);
+            self_ref = NULL; /* ownership transferred to node */
+            put_pid(old_owner);
 
             atomic_long_inc(&cnt_tctx_reused);
+            if (dbg_log >= 1)
+                pr_err("lasx2lsx: tctx-reclaim uaddr=%lx new_pid=%d/%llx old_pid=%d/%llx comm=%s/%d\n",
+                       uaddr, pid, (u64)stime, old_pid, old_stime, current->comm, current->pid);
             mutex_unlock(&lasx_inject_mutex);
             return uaddr;
         }
@@ -925,12 +1124,14 @@ static unsigned long get_or_create_tctx(struct lasx_mm_ctx* mctx)
 
     uaddr = vm_mmap(NULL, 0, LASX_TCTX_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0);
     if (IS_ERR_VALUE(uaddr)) {
+        put_pid(self_ref);
         mutex_unlock(&lasx_inject_mutex);
         return uaddr;
     }
 
     if (init_user_tctx(uaddr, mctx->rt_base, false) != 0) {
         vm_munmap(uaddr, LASX_TCTX_SIZE);
+        put_pid(self_ref);
         mutex_unlock(&lasx_inject_mutex);
         return (unsigned long)-EFAULT;
     }
@@ -938,9 +1139,11 @@ static unsigned long get_or_create_tctx(struct lasx_mm_ctx* mctx)
     node = kmalloc(sizeof(*node), GFP_KERNEL);
     if (!node) {
         vm_munmap(uaddr, LASX_TCTX_SIZE);
+        put_pid(self_ref);
         mutex_unlock(&lasx_inject_mutex);
         return (unsigned long)-ENOMEM;
     }
+    node->owner_pid = self_ref;
     node->pid = pid;
     node->start_time = stime;
     node->uaddr = uaddr;
@@ -950,9 +1153,13 @@ static unsigned long get_or_create_tctx(struct lasx_mm_ctx* mctx)
     spin_unlock_irqrestore(&mctx->lock, flags);
 
     atomic_long_inc(&cnt_tctx_allocs);
+    if (dbg_log >= 1)
+        pr_err("lasx2lsx: tctx-new uaddr=%lx pid=%d stime=%llx comm=%s/%d\n",
+               uaddr, pid, (u64)stime, current->comm, current->pid);
     mutex_unlock(&lasx_inject_mutex);
     return uaddr;
 }
+/* ==== END fn=get_or_create_tctx ==== */
 
 /* Exact LoongArch LASX 256-bit opcode recognizer */
 static bool is_lasx_insn(u32 instr)
@@ -981,20 +1188,59 @@ static bool is_lasx_insn(u32 instr)
 
 static inline bool is_jiscr1_insn(u32 instr) { return (instr & 0xfc0003e0U) == 0x48000300U; }
 
+/* ==== BEGIN fn=redirect_to_lasx_rt ==== */
 static int redirect_to_lasx_rt(struct pt_regs* regs, struct lasx_mm_ctx* mctx, unsigned long tctx_uaddr, u32 trap_kind)
 {
     struct lasx_trap_frame __user* utf = (struct lasx_trap_frame __user*)tctx_uaddr;
     u32 mflags = (u32)atomic_read(&g_mode_flags);
+    struct vm_area_struct* vma;
+    u64 code_lo = 0, code_hi = 0;
+
+    /* Record the VMA that contains the faulting instruction so the runtime's
+     * loop scanner can clamp its code reads to mapped memory.  Done before
+     * in_rt is set: in_rt=ACTIVE must stay the last failing write, otherwise
+     * an -EFAULT here would leave the thread permanently marked as in-rt.
+     * Reuse the cached window when the pc is inside it (steady state), only
+     * fall back to find_vma when it escapes (hot-path suggestion #8). */
+    {
+        u64 c_lo = READ_ONCE(mctx->win_lo);
+        u64 c_hi = READ_ONCE(mctx->win_hi);
+
+        if (regs->csr_era >= c_lo && regs->csr_era < c_hi) {
+            code_lo = c_lo;
+            code_hi = c_hi;
+        } else {
+            mmap_read_lock(current->mm);
+            vma = find_vma(current->mm, regs->csr_era);
+            if (vma && vma->vm_start <= regs->csr_era) {
+                code_lo = (u64)vma->vm_start;
+                code_hi = (u64)vma->vm_end;
+            }
+            mmap_read_unlock(current->mm);
+            if (code_hi) {
+                WRITE_ONCE(mctx->win_lo, code_lo);
+                WRITE_ONCE(mctx->win_hi, code_hi);
+            }
+        }
+    }
 
     if (put_user((u64)regs->csr_era, &utf->orig_pc) || put_user((u64)regs->regs[3], &utf->orig_sp) || put_user((u64)regs->regs[4], &utf->orig_a0) || put_user((u64)regs->regs[1], &utf->orig_ra) ||
-        put_user(mflags, &utf->mode_flags) || put_user(trap_kind, &utf->trap_kind) || put_user((u32)LASX_IN_RT_ACTIVE, &utf->in_rt))
+        put_user(mflags, &utf->mode_flags) || put_user(trap_kind, &utf->trap_kind) ||
+        put_user(code_lo, &utf->code_lo) || put_user(code_hi, &utf->code_hi) ||
+        put_user((u32)LASX_IN_RT_ACTIVE, &utf->in_rt))
         return -EFAULT;
 
     regs->regs[4] = tctx_uaddr;
     regs->regs[3] = tctx_uaddr + LASX_STACK_TOP_OFF;
     regs->csr_era = mctx->rt_base;
+
+    /* Keep the thread.lbt SCR2 snapshot coherent with the hardware $scr2 that
+     * the runtime binds, so any later _restore_lbt() (e.g. lazy own_lbt after a
+     * context switch) resumes with the correct thread-data pointer. */
+    current->thread.lbt.scr2 = tctx_uaddr + LASX_TD_OFFSET;
     return 0;
 }
+/* ==== END fn=redirect_to_lasx_rt ==== */
 
 enum lasx_trap_result {
     LASX_TRAP_HANDLED,
@@ -1016,6 +1262,145 @@ static enum lasx_trap_result lasx_handle_trap(struct pt_regs* regs, int trapnr)
     current->thread.trap_nr = trapnr;
     if (get_user(insn, (u32 __user*)regs->csr_era))
         return LASX_TRAP_RI;
+
+    /* Debug: record the trapping instruction and its base-register value so
+     * emulation faults (e.g. store through a NULL base) can be attributed. */
+    if (dbg_log >= 2 && dbg_trap_limit > 0 && is_lasx_insn(insn)) {
+        u32 rj = (insn >> 5) & 0x1f;
+        pr_err("lasx2lsx: lasx-trap insn=%08x pc=%llx rj=%u rj_val=%llx comm=%s/%d\n",
+               insn, (u64)regs->csr_era, rj, (u64)regs->regs[rj], current->comm, current->pid);
+        dbg_trap_limit--;
+    }
+
+    /* Watch for a corrupted $r5 (should hold a pointer, never a tiny value):
+     * independent of dbg_trap_limit so the trapping instruction right before
+     * the corruption stays visible.  The crash-site window (low 12 bits
+     * 0x358..0x364 of libffmpeg's xvldi/xvstx/xvst trio) is logged
+     * unconditionally so the r5 value right after add.d is also captured. */
+    if ((regs->regs[5] > 0 && regs->regs[5] < 0x10000UL) ||
+        (((u32)regs->csr_era & 0xfffU) >= 0x358U && ((u32)regs->csr_era & 0xfffU) <= 0x364U &&
+         (insn == 0x77e00000U || insn == 0x384c6480U || insn == 0x2cc080a0U))) {
+        u64 tpc = 0;
+        struct lasx_mm_ctx* rmctx;
+        unsigned long rtctx;
+        rcu_read_lock();
+        rmctx = lookup_mm_ctx_rcu(current->mm);
+        rcu_read_unlock();
+        if (rmctx) {
+            rtctx = lookup_tctx(rmctx);
+            if (rtctx)
+                get_user(tpc, (u64 __user*)(rtctx + TF_OFF_ORIG_PC));
+        }
+        if (dbg_log >= 2)
+            pr_err_ratelimited("lasx2lsx: r5-suspect val=%llx pc=%llx tf_pc=%llx insn=%08x r4=%llx r22=%llx r25=%llx r1=%llx r23=%llx r18=%llx comm=%s/%d\n",
+                               (u64)regs->regs[5], (u64)regs->csr_era, tpc, insn,
+                               (u64)regs->regs[4], (u64)regs->regs[22], (u64)regs->regs[25],
+                               (u64)regs->regs[1], (u64)regs->regs[23], (u64)regs->regs[18],
+                               current->comm, current->pid);
+    }
+
+    /* rt probe-install report: lets us see which process actually installed
+     * the SIGSEGV fault probe (distinguishes "probe missing" from "probe
+     * overridden by crashpad"). */
+    if (trapnr == EXCCODE_INE && regs->regs[11] == LASX_HCALL_PROBE_MAGIC && insn == LASX_HCALL_INSN) {
+        if (dbg_log >= 1)
+            pr_err("lasx2lsx: probe-installed comm=%s/%d tid=%lld sa_ret=%lld\n",
+                   current->comm, current->pid, (long long)regs->regs[4], (long long)regs->regs[5]);
+        regs->csr_era += 4;
+        return LASX_TRAP_HANDLED;
+    }
+
+    /* xvst low-target report: the runtime found mem+off below 64KB.  Read
+     * uc->__gregs[rj] from the user ucontext ourselves so we can tell a
+     * mis-filled ucontext from a bad base-register read. */
+    if (trapnr == EXCCODE_INE && regs->regs[11] == LASX_HCALL_XVST_MAGIC && insn == LASX_HCALL_INSN) {
+        u64 ucaddr = regs->regs[4];
+        u32 xinstr = (u32)regs->regs[5];
+        int xrj = (int)regs->regs[6];
+        u64 xmem = regs->regs[7];
+        u64 xrecheck = regs->regs[8]; /* $a4: rt-side re-read just before hypercall */
+        u64 gpr_at_uc = 0, gpr0 = 0, gpr18 = 0;
+        struct lasx_mm_ctx* xmctx;
+        unsigned long xtctx = 0;
+        rcu_read_lock();
+        xmctx = lookup_mm_ctx_rcu(current->mm);
+        rcu_read_unlock();
+        if (xmctx)
+            xtctx = lookup_tctx(xmctx);
+        if (ucaddr && ucaddr < TASK_SIZE) {
+            if (xrj >= 0 && xrj < 32)
+                access_process_vm(current, ucaddr + 184 + (u64)xrj * 8, &gpr_at_uc, 8, FOLL_FORCE);
+            access_process_vm(current, ucaddr + 184, &gpr0, 8, FOLL_FORCE);
+            access_process_vm(current, ucaddr + 184 + 18 * 8, &gpr18, 8, FOLL_FORCE);
+        }
+        if (dbg_log >= 2)
+            pr_err("lasx2lsx: xvst-suspect uc=%llx tctx=%lx tpid=%d tgid=%d instr=%08x rj=%d rj_raw=%llx mem=%llx recheck=%llx uc.gregs[rj]=%llx g0=%llx g18=%llx comm=%s/%d\n",
+                   ucaddr, xtctx, task_pid_nr(current), task_tgid_nr(current), xinstr, xrj, (u64)regs->regs[6], xmem, xrecheck, gpr_at_uc, gpr0, gpr18,
+                   current->comm, current->pid);
+        regs->csr_era += 4;
+        return LASX_TRAP_HANDLED;
+    }
+
+    /* rt fault-report hypercall: the runtime's SIGSEGV probe passes si_addr in
+     * $a4 and the raw ucontext pointer in $a5; log both (kernel-side, always
+     * visible in dmesg) and skip the trapping word. */
+    if (trapnr == EXCCODE_INE && regs->regs[11] == LASX_HCALL_FAULT_MAGIC && insn == LASX_HCALL_INSN) {
+        u64 fault_addr = regs->regs[4];
+        u64 uctx = regs->regs[5];
+        u8 buf[448];
+        u64 sc_pc = 0;
+        u32 insn_at_pc = 0;
+        struct lasx_mm_ctx* fmctx;
+        unsigned long ftctx;
+        memset(buf, 0, sizeof(buf));
+        if (uctx && uctx < TASK_SIZE)
+            access_process_vm(current, uctx, buf, sizeof(buf), FOLL_FORCE);
+        /* Kernel new-world frame: sc_pc at +176, sc_regs[32] at +184. */
+        memcpy(&sc_pc, buf + 176, 8);
+        if (sc_pc && sc_pc < TASK_SIZE)
+            get_user(insn_at_pc, (u32 __user*)sc_pc);
+        pr_err("lasx2lsx: rt-fault addr=0x%llx sc_pc=0x%llx(insn=%08x)\n",
+               fault_addr, sc_pc, insn_at_pc);
+        /* Cross-print several qwords of the reported context so a mis-based
+         * ucontext pointer (or a shifted pc field) is visible immediately:
+         * q0@0, q21@168, q22@176, q23@184, q24@192, q47@376. */
+        {
+            u64 q0, q21, q22, q23, q24, q47;
+            memcpy(&q0, buf + 0, 8);
+            memcpy(&q21, buf + 168, 8);
+            memcpy(&q22, buf + 176, 8);
+            memcpy(&q23, buf + 184, 8);
+            memcpy(&q24, buf + 192, 8);
+            memcpy(&q47, buf + 376, 8);
+            pr_err("lasx2lsx: rt-fault-uc q0=%llx q21=%llx q22=%llx q23=%llx q24=%llx q47=%llx uctx=%llx\n",
+                   q0, q21, q22, q23, q24, q47, uctx);
+        }
+        /* Compare the fault-time GPRs (sc_regs) against the user GPRs saved
+         * at the last rt entry (tf->gpr); only print the diverging ones so a
+         * corrupted register stands out immediately. */
+        rcu_read_lock();
+        fmctx = lookup_mm_ctx_rcu(current->mm);
+        rcu_read_unlock();
+        if (fmctx) {
+            u64 tf_gpr[32];
+            int gi;
+            ftctx = lookup_tctx(fmctx);
+            if (ftctx) {
+                memset(tf_gpr, 0, sizeof(tf_gpr));
+                for (gi = 0; gi < 32; gi++)
+                    get_user(tf_gpr[gi], &((struct lasx_trap_frame*)ftctx)->gpr[gi]);
+                for (gi = 0; gi < 32; gi++) {
+                    u64 sc_gpr = 0;
+                    memcpy(&sc_gpr, buf + 184 + gi * 8, 8);
+                    if (sc_gpr != tf_gpr[gi] && dbg_log >= 1)
+                        pr_err("lasx2lsx: rt-fault GPR diff r%d: sc=0x%llx tf=0x%llx\n",
+                               gi, sc_gpr, tf_gpr[gi]);
+                }
+            }
+        }
+        regs->csr_era += 4;
+        return LASX_TRAP_HANDLED;
+    }
 
     /* Native LBT instructions, including runtime register binding, need the
      * original hardware handler. Only external jiscr1 sites need a context. */

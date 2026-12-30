@@ -39,6 +39,30 @@ void do_lasx_emu_xvld(ucontext_t* uc, unsigned int instr)
 
 }
 
+/* ==== BEGIN fn=xvst_dbg_report ==== */
+/* Debug: when an xvst target lands in the low (unmapped) range, report the
+ * emulation inputs to the kernel log via an INE hypercall so we can tell
+ * whether the ucontext was mis-filled or the base register read went wrong.
+ * $a4 carries a second read of the same slot taken just before the hypercall:
+ * equal to $a3 -> the value changed between the emulation read and here;
+ * equal to the kernel-side read -> the two sides address different storage. */
+#define XVST_DBG_MAGIC 0x4c41535858565354ULL /* "LASXXVST" */
+static void xvst_dbg_report(ucontext_t* uc, unsigned int instr, int rj,
+                            unsigned long long mem)
+{
+    unsigned long long recheck = UC_GPR(uc, rj);
+    register unsigned long r_a0 __asm__("$a0") = (unsigned long)(uintptr_t)uc;
+    register unsigned long r_a1 __asm__("$a1") = (unsigned long)instr;
+    register unsigned long r_a2 __asm__("$a2") = (unsigned long)rj;
+    register unsigned long r_a3 __asm__("$a3") = (unsigned long)mem;
+    register unsigned long r_a4 __asm__("$a4") = (unsigned long)recheck;
+    register unsigned long r_a7 __asm__("$a7") = XVST_DBG_MAGIC;
+    __asm__ volatile(".word 0x00000000\n\tibar 0"
+                     : "+r"(r_a0), "+r"(r_a1), "+r"(r_a2), "+r"(r_a3), "+r"(r_a4)
+                     : "r"(r_a7) : "memory");
+}
+/* ==== END fn=xvst_dbg_report ==== */
+
 void do_lasx_emu_xvst(ucontext_t* uc, unsigned int instr)
 {
     thread_data_t* td = thread_data_get();
@@ -50,6 +74,12 @@ void do_lasx_emu_xvst(ucontext_t* uc, unsigned int instr)
     off = (off << 20) >> 20;
     unsigned long long mem = UC_GPR(uc, rj);
     long long* p = (void*)(mem + off);
+
+#ifdef LASX_XVST_DBG
+    if ((mem + (long long)off) < 0x10000UL ||
+        mem < 0x120000000UL || mem >= 0x130000000UL)
+        xvst_dbg_report(uc, instr, rj, mem);
+#endif
 
     p[0] = vreg_read_64(uc, td, xd, 0);
     p[1] = vreg_read_64(uc, td, xd, 1);
@@ -219,8 +249,22 @@ void do_lasx_emu_xvstx(ucontext_t* uc, unsigned int instr)
     int rj = (instr >> 5) & 0x1f;
     int rk = (instr >> 10) & 0x1f;
     int xd = (instr >> 0) & 0x1f;
-    unsigned long long mem = UC_GPR(uc, rj) + UC_GPR(uc, rk);
+    unsigned long long base = UC_GPR(uc, rj);
+    unsigned long long mem = base + UC_GPR(uc, rk);
     uint64_t* p = (void*)mem;
+
+    /* Debug: mt_trio 探针 off 只会是 6/0x17；仿真侧 UC_GPR(rk) 若读到
+     * 错值（ucontext s2 槽被污染，用户态 s2 却正常），mem-base 必不在此
+     * 集合 —— 立即上报 uc 读值供与用户态现场对比。
+     * 默认不编译（-DLASX_XVST_DBG 开启），避免生产热路径每条
+     * xvldrepl_b 都触发 INE hypercall + pr_err。 */
+#ifdef LASX_XVST_DBG
+    {
+        unsigned long long rk_val = mem - base;
+        if (rk_val != 6 && rk_val != 0x17)
+            xvst_dbg_report(uc, instr, rj, mem);
+    }
+#endif
 
     p[0] = vreg_read_64(uc, td, xd, 0);
     p[1] = vreg_read_64(uc, td, xd, 1);

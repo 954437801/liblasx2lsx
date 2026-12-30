@@ -39,8 +39,8 @@
 #define LASX_KMODE_DEFAULT (LASX_KMODE_ONE | LASX_KMODE_USEDEF | LASX_KMODE_LOOP | LASX_KMODE_FRAG)
 
 /* Total per-thread mapping size: 64KB (4 x 16KB pages)
- *   [0x0000 .. 0x05ff] struct lasx_trap_frame (0x360 bytes)
- *   [0x0600 .. 0x0fff] thread_data_t (0x508 bytes, matches liblasx2lsx)
+ *   [0x0000 .. 0x05ff] struct lasx_trap_frame (0x370 bytes, pad up to 0x600)
+ *   [0x0600 .. 0x0fff] thread_data_t (0x518 bytes, matches liblasx2lsx)
  *   [0x1000 .. 0xffff] 60KB dedicated private stack (grows down from +0x10000)
  * Note: LASX_TD_OFFSET (0x0600 = 1536) fits in signed 12-bit immediate.
  */
@@ -56,6 +56,9 @@
  */
 #define LASX_HCALL_INSN 0x00000000U
 #define LASX_HCALL_MAGIC 0x4c41535850544348ULL /* "LASXPTCH" */
+#define LASX_HCALL_FAULT_MAGIC 0x4c4153584641554cULL /* "LASXFAUL": rt fault report (si_addr=$a4, uctx=$a5) */
+#define LASX_HCALL_PROBE_MAGIC 0x4c41535850524f42ULL /* "LASXPROB": rt fault probe installed (tid=$a4) */
+#define LASX_HCALL_XVST_MAGIC 0x4c41535858565354ULL /* "LASXXVST": suspicious xvst (uc=$a4, instr=$a5, rj=$a6, mem=$a7) */
 
 /* Exact byte offsets in struct lasx_trap_frame */
 #define TF_OFF_MAGIC 0x000
@@ -74,8 +77,9 @@
 #define TF_OFF_RT_TEXT_LEN 0x348
 #define TF_OFF_IN_RT 0x350
 #define TF_OFF_TRAP_COUNT 0x354
-#define TF_OFF_PAD1 0x358
-#define TF_STRUCT_SIZE 0x360
+#define TF_OFF_CODE_LO 0x358
+#define TF_OFF_CODE_HI 0x360
+#define TF_STRUCT_SIZE 0x370 /* sizeof rounds up to the 16-byte alignment of vr[] */
 
 #ifndef __ASSEMBLY__
 #ifdef __KERNEL__
@@ -103,7 +107,8 @@ struct lasx_trap_frame {
     uint64_t rt_text_len;
     uint32_t in_rt;
     uint32_t trap_count;
-    uint64_t pad1;
+    uint64_t code_lo; /* VMA containing orig_pc (from kernel find_vma), 0 = unknown */
+    uint64_t code_hi;
 };
 
 _Static_assert(offsetof(struct lasx_trap_frame, mode_flags) == TF_OFF_MODE_FLAGS, "TF_OFF_MODE_FLAGS mismatch");
@@ -114,6 +119,8 @@ _Static_assert(offsetof(struct lasx_trap_frame, fcsr) == TF_OFF_FCSR, "TF_OFF_FC
 _Static_assert(offsetof(struct lasx_trap_frame, trap_kind) == TF_OFF_TRAP_KIND, "TF_OFF_TRAP_KIND mismatch");
 _Static_assert(offsetof(struct lasx_trap_frame, rt_base) == TF_OFF_RT_BASE, "TF_OFF_RT_BASE mismatch");
 _Static_assert(offsetof(struct lasx_trap_frame, in_rt) == TF_OFF_IN_RT, "TF_OFF_IN_RT mismatch");
+_Static_assert(offsetof(struct lasx_trap_frame, code_lo) == TF_OFF_CODE_LO, "TF_OFF_CODE_LO mismatch");
+_Static_assert(offsetof(struct lasx_trap_frame, code_hi) == TF_OFF_CODE_HI, "TF_OFF_CODE_HI mismatch");
 _Static_assert(sizeof(struct lasx_trap_frame) == TF_STRUCT_SIZE, "TF_STRUCT_SIZE mismatch");
 #endif /* !__ASSEMBLY__ */
 

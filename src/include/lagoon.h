@@ -132,6 +132,15 @@ typedef enum {
     LA_GPR_COUNT
 } la_gpr_t;
 
+/* JIT thread-data base register.
+ *
+ * The LoongArch ELF psABI reserves $r21 (never allocated by compilers; the
+ * kernel uses it as $u0).  Generated JIT code keeps thread_data_t * in $r21
+ * while leaving $tp untouched, so asynchronous signal handlers always see
+ * the real musl/glibc TLS pointer in $tp.  The user's $r21 value is saved in
+ * $scr3 on JIT entry and restored on exit. */
+#define LA_TD LA_R21
+
 typedef enum {
     LA_FA0 = 0,
     LA_FA1,
@@ -11152,5 +11161,18 @@ typedef struct {
 
 void la_disasm_one(uint32_t word, lagoon_insn_t* insn);
 void la_insn_to_str(const lagoon_insn_t* insn, char* buf, size_t buf_size);
+
+/* JIT entry/exit: move thread_data_t * from $scr2 into $r21 (saving the
+ * user's $r21 in $scr3) and restore it afterwards.  $tp is never touched. */
+static inline void la_td_enter(lagoon_assembler_t* as)
+{
+    la_movgr2scr(as, LA_SCR3, LA_TD);
+    la_movscr2gr(as, LA_TD, LA_SCR2);
+}
+
+static inline void la_td_leave(lagoon_assembler_t* as)
+{
+    la_movscr2gr(as, LA_TD, LA_SCR3);
+}
 
 #endif // LAGOON_H

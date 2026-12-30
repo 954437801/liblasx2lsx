@@ -71,28 +71,43 @@ static inline void gen_reg_find_free_vrs(int *regs, int n, const int *exclude, i
     }
 }
 
-/* Save GR to thread_data.gpr[gr] (TP must hold td address) */
+/* Save GR to thread_data.gpr[gr] (LA_TD must hold td address) */
 static inline void gen_reg_save_gr(lagoon_assembler_t *as, int gr)
 {
-    la_st_d(as, gr, LA_TP, TD_OFF_GPR(gr));
+    la_st_d(as, gr, LA_TD, TD_OFF_GPR(gr));
 }
 
-/* Restore GR from thread_data.gpr[gr] (TP must hold td address) */
+/* Restore GR from thread_data.gpr[gr] (LA_TD must hold td address) */
 static inline void gen_reg_restore_gr(lagoon_assembler_t *as, int gr)
 {
-    la_ld_d(as, gr, LA_TP, offsetof(thread_data_t, gpr[gr]));
+    la_ld_d(as, gr, LA_TD, offsetof(thread_data_t, gpr[gr]));
 }
 
-/* Save VR low-128 to thread_data.data[vr][0:1] (TP must hold td address) */
+/* Save VR low-128 to thread_data.data[vr][0:1] (LA_TD must hold td address) */
 static inline void gen_reg_save_vr(lagoon_assembler_t *as, int vr)
 {
-    la_vst(as, vr, LA_TP, TD_OFF_DATA(vr, 0));
+    la_vst(as, vr, LA_TD, TD_OFF_DATA(vr, 0));
 }
 
-/* Restore VR low-128 from thread_data.data[vr][0:1] (TP must hold td address) */
+/* Restore VR low-128 from thread_data.data[vr][0:1] (LA_TD must hold td address) */
 static inline void gen_reg_restore_vr(lagoon_assembler_t *as, int vr)
 {
-    la_vld(as, vr, LA_TP, TD_OFF_DATA(vr, 0));
+    la_vld(as, vr, LA_TD, TD_OFF_DATA(vr, 0));
+}
+
+/* JIT scratch GPR for vector<->GPR bridge instructions (xvpickve/xvinsve0).
+ * Every user GPR is live in hardware while JIT code runs, so the chosen
+ * scratch ($t8, a caller-saved ABI temp) is saved to td->jit_scratch before
+ * use and restored after.  $r21 is reserved for the td base and is not used
+ * as a user scratch anymore. */
+#define LA_JIT_SCRATCH LA_T8
+static inline void gen_jit_scratch_save(lagoon_assembler_t *as)
+{
+    la_st_d(as, LA_JIT_SCRATCH, LA_TD, offsetof(thread_data_t, jit_scratch));
+}
+static inline void gen_jit_scratch_restore(lagoon_assembler_t *as)
+{
+    la_ld_d(as, LA_JIT_SCRATCH, LA_TD, offsetof(thread_data_t, jit_scratch));
 }
 
 #endif /* LASX_INTERPRET_OPT_REG_H */

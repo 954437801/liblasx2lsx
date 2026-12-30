@@ -39,11 +39,11 @@ void __gen_lasx_interpret_##name##_opt(void *as, unsigned int instr) \
     gen_reg_save_vr(as, vt[1]); \
     gen_reg_save_vr(as, vt[2]); \
     la_##lf(as, xd, xj, xk, xa); \
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2)); \
-    la_vld(as, vt[1], LA_TP, TD_OFF_DATA(xk, 2)); \
-    la_vld(as, vt[2], LA_TP, TD_OFF_DATA(xa, 2)); \
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2)); \
+    la_vld(as, vt[1], LA_TD, TD_OFF_DATA(xk, 2)); \
+    la_vld(as, vt[2], LA_TD, TD_OFF_DATA(xa, 2)); \
     la_##lf(as, vt[0], vt[0], vt[1], vt[2]); \
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2)); \
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2)); \
     gen_reg_restore_vr(as, vt[0]); \
     gen_reg_restore_vr(as, vt[1]); \
     gen_reg_restore_vr(as, vt[2]); \
@@ -67,7 +67,7 @@ void __gen_lasx_interpret_##name##_opt(void *as, unsigned int instr) \
     gen_reg_save_gr(as, gr[1]); \
     la_##lf(as, LA_FCC0 + cd, xj); \
     la_movcf2gr(as, (la_gpr_t)gr[0], LA_FCC0 + cd); \
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2)); \
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2)); \
     la_##lf(as, LA_FCC0 + cd, vt[0]); \
     la_movcf2gr(as, (la_gpr_t)gr[1], LA_FCC0 + cd); \
     la_##combine(as, (la_gpr_t)gr[0], (la_gpr_t)gr[0], (la_gpr_t)gr[1]); \
@@ -95,10 +95,10 @@ void __gen_lasx_interpret_##name##_opt(void *as, unsigned int instr) \
     gen_reg_save_vr(as, vt[0]); \
     gen_reg_save_vr(as, vt[1]); \
     la_##lf(as, xd, xj, xk); \
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2)); \
-    la_vld(as, vt[1], LA_TP, TD_OFF_DATA(xk, 2)); \
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2)); \
+    la_vld(as, vt[1], LA_TD, TD_OFF_DATA(xk, 2)); \
     la_##lf(as, vt[0], vt[0], vt[1]); \
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2)); \
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2)); \
     gen_reg_restore_vr(as, vt[0]); \
     gen_reg_restore_vr(as, vt[1]); \
 }
@@ -115,9 +115,9 @@ void __gen_lasx_interpret_##name##_opt(void *as, unsigned int instr) \
     gen_reg_find_free_vrs(vt, 1, excl_vr, 2); \
     gen_reg_save_vr(as, vt[0]); \
     la_##lf(as, xd, xj); \
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2)); \
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2)); \
     la_##lf(as, vt[0], vt[0]); \
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2)); \
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2)); \
     gen_reg_restore_vr(as, vt[0]); \
 }
 
@@ -134,9 +134,9 @@ void __gen_lasx_interpret_##name##_opt(void *as, unsigned int instr) \
     gen_reg_find_free_vrs(vt, 1, excl_vr, 2); \
     gen_reg_save_vr(as, vt[0]); \
     la_##lf(as, xd, xj, imm); \
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2)); \
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2)); \
     la_##lf(as, vt[0], vt[0], imm); \
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2)); \
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2)); \
     gen_reg_restore_vr(as, vt[0]); \
 }
 
@@ -155,11 +155,11 @@ void __gen_lasx_interpret_##name##_opt(void *as, unsigned int instr) \
     gen_reg_save_vr(as, vt[1]); \
     gen_reg_save_vr(as, vt[2]); \
     la_##lf(as, xd, xj, xk); \
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2)); \
-    la_vld(as, vt[1], LA_TP, TD_OFF_DATA(xk, 2)); \
-    la_vld(as, vt[2], LA_TP, TD_OFF_DATA(xd, 2)); \
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2)); \
+    la_vld(as, vt[1], LA_TD, TD_OFF_DATA(xk, 2)); \
+    la_vld(as, vt[2], LA_TD, TD_OFF_DATA(xd, 2)); \
     la_##lf(as, vt[2], vt[0], vt[1]); \
-    la_vst(as, vt[2], LA_TP, TD_OFF_DATA(xd, 2)); \
+    la_vst(as, vt[2], LA_TD, TD_OFF_DATA(xd, 2)); \
     gen_reg_restore_vr(as, vt[0]); \
     gen_reg_restore_vr(as, vt[1]); \
     gen_reg_restore_vr(as, vt[2]); \
@@ -179,10 +179,10 @@ void __gen_lasx_interpret_##name##_opt(void *as, unsigned int instr) \
     gen_reg_save_vr(as, vt[0]); \
     gen_reg_save_vr(as, vt[1]); \
     la_##lf(as, xd, xj, imm); \
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2)); \
-    la_vld(as, vt[1], LA_TP, TD_OFF_DATA(xd, 2)); \
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2)); \
+    la_vld(as, vt[1], LA_TD, TD_OFF_DATA(xd, 2)); \
     la_##lf(as, vt[1], vt[0], imm); \
-    la_vst(as, vt[1], LA_TP, TD_OFF_DATA(xd, 2)); \
+    la_vst(as, vt[1], LA_TD, TD_OFF_DATA(xd, 2)); \
     gen_reg_restore_vr(as, vt[0]); \
     gen_reg_restore_vr(as, vt[1]); \
 }
@@ -210,7 +210,7 @@ void __gen_lasx_interpret_vext2xv_d_b_opt(void *as, unsigned int instr)
     la_vexth_w_h(as, vt0, vt0);
 
     la_vexth_d_w(as, xd, vt0);
-    la_vst(as, xd, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, xd, LA_TD, TD_OFF_DATA(xd, 2));
 
     la_vshuf4i_d(as, vt0, vt0, (3 << 0) | (2 << 2));
     la_vexth_d_w(as, xd, vt0);
@@ -236,7 +236,7 @@ void __gen_lasx_interpret_vext2xv_d_h_opt(void *as, unsigned int instr)
     la_vexth_w_h(as, vt0, vt0);
 
     la_vexth_d_w(as, xd, vt0);
-    la_vst(as, xd, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, xd, LA_TD, TD_OFF_DATA(xd, 2));
 
     la_vshuf4i_d(as, vt0, vt0, (3 << 0) | (2 << 2));
     la_vexth_d_w(as, xd, vt0);
@@ -259,7 +259,7 @@ void __gen_lasx_interpret_vext2xv_d_w_opt(void *as, unsigned int instr)
     gen_reg_save_vr(as, vt0);
 
     la_vexth_d_w(as, vt0, xj);
-    la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
 
     la_vshuf4i_d(as, xd, xj, (3 << 0) | (2 << 2));
     la_vexth_d_w(as, xd, xd);
@@ -287,7 +287,7 @@ void __gen_lasx_interpret_vext2xv_du_bu_opt(void *as, unsigned int instr)
     la_vexth_wu_hu(as, vt0, vt0);
 
     la_vexth_du_wu(as, xd, vt0);
-    la_vst(as, xd, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, xd, LA_TD, TD_OFF_DATA(xd, 2));
 
     la_vshuf4i_d(as, vt0, vt0, (3 << 0) | (2 << 2));
     la_vexth_du_wu(as, xd, vt0);
@@ -313,7 +313,7 @@ void __gen_lasx_interpret_vext2xv_du_hu_opt(void *as, unsigned int instr)
     la_vexth_wu_hu(as, vt0, vt0);
 
     la_vexth_du_wu(as, xd, vt0);
-    la_vst(as, xd, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, xd, LA_TD, TD_OFF_DATA(xd, 2));
 
     la_vshuf4i_d(as, vt0, vt0, (3 << 0) | (2 << 2));
     la_vexth_du_wu(as, xd, vt0);
@@ -336,7 +336,7 @@ void __gen_lasx_interpret_vext2xv_du_wu_opt(void *as, unsigned int instr)
     gen_reg_save_vr(as, vt0);
 
     la_vexth_du_wu(as, vt0, xj);
-    la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
 
     la_vshuf4i_d(as, xd, xj, (3 << 0) | (2 << 2));
     la_vexth_du_wu(as, xd, xd);
@@ -359,7 +359,7 @@ void __gen_lasx_interpret_vext2xv_h_b_opt(void *as, unsigned int instr)
     gen_reg_save_vr(as, vt0);
 
     la_vexth_h_b(as, vt0, xj);
-    la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
 
     la_vshuf4i_d(as, xd, xj, (3 << 0) | (2 << 2));
     la_vexth_h_b(as, xd, xd);
@@ -382,7 +382,7 @@ void __gen_lasx_interpret_vext2xv_hu_bu_opt(void *as, unsigned int instr)
     gen_reg_save_vr(as, vt0);
 
     la_vexth_hu_bu(as, vt0, xj);
-    la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
 
     la_vshuf4i_d(as, xd, xj, (3 << 0) | (2 << 2));
     la_vexth_hu_bu(as, xd, xd);
@@ -408,7 +408,7 @@ void __gen_lasx_interpret_vext2xv_w_b_opt(void *as, unsigned int instr)
     la_vexth_h_b(as, vt0, vt0);
 
     la_vexth_w_h(as, xd, vt0);
-    la_vst(as, xd, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, xd, LA_TD, TD_OFF_DATA(xd, 2));
 
     la_vshuf4i_d(as, vt0, vt0, (3 << 0) | (2 << 2));
     la_vexth_w_h(as, xd, vt0);
@@ -431,7 +431,7 @@ void __gen_lasx_interpret_vext2xv_w_h_opt(void *as, unsigned int instr)
     gen_reg_save_vr(as, vt0);
 
     la_vexth_w_h(as, vt0, xj);
-    la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
 
     la_vshuf4i_d(as, xd, xj, (3 << 0) | (2 << 2));
     la_vexth_w_h(as, xd, xd);
@@ -457,7 +457,7 @@ void __gen_lasx_interpret_vext2xv_wu_bu_opt(void *as, unsigned int instr)
     la_vexth_hu_bu(as, vt0, vt0);
 
     la_vexth_wu_hu(as, xd, vt0);
-    la_vst(as, xd, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, xd, LA_TD, TD_OFF_DATA(xd, 2));
 
     la_vshuf4i_d(as, vt0, vt0, (3 << 0) | (2 << 2));
     la_vexth_wu_hu(as, xd, vt0);
@@ -480,7 +480,7 @@ void __gen_lasx_interpret_vext2xv_wu_hu_opt(void *as, unsigned int instr)
     gen_reg_save_vr(as, vt0);
 
     la_vexth_wu_hu(as, vt0, xj);
-    la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
 
     la_vshuf4i_d(as, xd, xj, (3 << 0) | (2 << 2));
     la_vexth_wu_hu(as, xd, xd);
@@ -536,10 +536,10 @@ void __gen_lasx_interpret_xvfcmp_cond_d_opt(void *as, unsigned int instr)
 
     cmp_func(as, xd, xj, xk);
 
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2));
-    la_vld(as, vt[1], LA_TP, TD_OFF_DATA(xk, 2));
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2));
+    la_vld(as, vt[1], LA_TD, TD_OFF_DATA(xk, 2));
     cmp_func(as, vt[0], vt[0], vt[1]);
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt[0]);
     gen_reg_restore_vr(as, vt[1]);
@@ -593,10 +593,10 @@ void __gen_lasx_interpret_xvfcmp_cond_s_opt(void *as, unsigned int instr)
 
     cmp_func(as, xd, xj, xk);
 
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2));
-    la_vld(as, vt[1], LA_TP, TD_OFF_DATA(xk, 2));
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2));
+    la_vld(as, vt[1], LA_TD, TD_OFF_DATA(xk, 2));
     cmp_func(as, vt[0], vt[0], vt[1]);
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt[0]);
     gen_reg_restore_vr(as, vt[1]);
@@ -622,9 +622,9 @@ void __gen_lasx_interpret_xvinsgr2vr_w_opt(void *as, unsigned int instr)
     if (idx < 4) {
         la_vinsgr2vr_w(as, xd, rj, idx);
     } else {
-        la_vld(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+        la_vld(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
         la_vinsgr2vr_w(as, vt0, rj, idx - 4);
-        la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+        la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
     }
 
     gen_reg_restore_vr(as, vt0);
@@ -645,14 +645,16 @@ void __gen_lasx_interpret_xvinsve0_d_opt(void *as, unsigned int instr)
 
     gen_reg_save_vr(as, vt0);
 
-    la_movfr2gr_d(as, LA_RX, xj);
+    gen_jit_scratch_save(as);
+    la_movfr2gr_d(as, LA_JIT_SCRATCH, xj);
     if (idx < 2) {
-        la_vinsgr2vr_d(as, xd, LA_RX, idx);
+        la_vinsgr2vr_d(as, xd, LA_JIT_SCRATCH, idx);
     } else {
-        la_vld(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
-        la_vinsgr2vr_d(as, vt0, LA_RX, idx - 2);
-        la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+        la_vld(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
+        la_vinsgr2vr_d(as, vt0, LA_JIT_SCRATCH, idx - 2);
+        la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
     }
+    gen_jit_scratch_restore(as);
 
     gen_reg_restore_vr(as, vt0);
 
@@ -672,14 +674,16 @@ void __gen_lasx_interpret_xvinsve0_w_opt(void *as, unsigned int instr)
 
     gen_reg_save_vr(as, vt0);
 
-    la_movfr2gr_s(as, LA_RX, xj);
+    gen_jit_scratch_save(as);
+    la_movfr2gr_s(as, LA_JIT_SCRATCH, xj);
     if (idx < 4) {
-        la_vinsgr2vr_w(as, xd, LA_RX, idx);
+        la_vinsgr2vr_w(as, xd, LA_JIT_SCRATCH, idx);
     } else {
-        la_vld(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
-        la_vinsgr2vr_w(as, vt0, LA_RX, idx - 4);
-        la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+        la_vld(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
+        la_vinsgr2vr_w(as, vt0, LA_JIT_SCRATCH, idx - 4);
+        la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
     }
+    gen_jit_scratch_restore(as);
 
     gen_reg_restore_vr(as, vt0);
 
@@ -695,7 +699,7 @@ void __gen_lasx_interpret_xvld_opt(void *as, unsigned int instr)
 
     if (off >= -2048 && off <= 2047 - 16) {
         la_vld(as, xd, rj, off + 16);
-        la_vst(as, xd, LA_TP, TD_OFF_DATA(xd, 2));
+        la_vst(as, xd, LA_TD, TD_OFF_DATA(xd, 2));
         la_vld(as, xd, rj, off);
     } else {
         int excl_gr[] = { rj };
@@ -705,7 +709,7 @@ void __gen_lasx_interpret_xvld_opt(void *as, unsigned int instr)
         la_load_immediate32(as, t0, off);
         la_add_d(as, t0, rj, t0);
         la_vld(as, xd, t0, 16);
-        la_vst(as, xd, LA_TP, TD_OFF_DATA(xd, 2));
+        la_vst(as, xd, LA_TD, TD_OFF_DATA(xd, 2));
         la_vld(as, xd, t0, 0);
         gen_reg_restore_gr(as, t0);
     }
@@ -726,7 +730,7 @@ void __gen_lasx_interpret_xvldi_opt(void *as, unsigned int instr)
 
     la_vldi(as, xd, imm);
     la_vldi(as, vt0, imm);
-    la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt0);
 
@@ -747,7 +751,7 @@ void __gen_lasx_interpret_xvldrepl_b_opt(void *as, unsigned int instr)
 
     la_vldrepl_b(as, xd, rj, off);
     la_vldrepl_b(as, vt0, rj, off);
-    la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt0);
 }
@@ -767,7 +771,7 @@ void __gen_lasx_interpret_xvldrepl_d_opt(void *as, unsigned int instr)
 
     la_vldrepl_d(as, xd, rj, off << 3);
     la_vldrepl_d(as, vt0, rj, off << 3);
-    la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt0);
 }
@@ -787,7 +791,7 @@ void __gen_lasx_interpret_xvldrepl_h_opt(void *as, unsigned int instr)
 
     la_vldrepl_h(as, xd, rj, off << 1);
     la_vldrepl_h(as, vt0, rj, off << 1);
-    la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt0);
 }
@@ -807,7 +811,7 @@ void __gen_lasx_interpret_xvldrepl_w_opt(void *as, unsigned int instr)
 
     la_vldrepl_w(as, xd, rj, off << 2);
     la_vldrepl_w(as, vt0, rj, off << 2);
-    la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt0);
 }
@@ -826,7 +830,7 @@ void __gen_lasx_interpret_xvldx_opt(void *as, unsigned int instr)
 
     la_add_d(as, t0, rj, rk);
     la_vld(as, xd, t0, 16);
-    la_vst(as, xd, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, xd, LA_TD, TD_OFF_DATA(xd, 2));
     la_vld(as, xd, t0, 0);
 
     gen_reg_restore_gr(as, t0);
@@ -849,14 +853,14 @@ void __gen_lasx_interpret_xvperm_w_opt(void *as, unsigned int instr)
     gen_reg_save_vr(as, vt[2]);
 
     la_vori_b(as, vt[0], xj, 0);
-    la_vld(as, vt[1], LA_TP, TD_OFF_DATA(xj, 2));
+    la_vld(as, vt[1], LA_TD, TD_OFF_DATA(xj, 2));
 
     la_vori_b(as, xd, xk, 0);
     la_vshuf_w(as, xd, vt[1], vt[0]);
 
-    la_vld(as, vt[2], LA_TP, TD_OFF_DATA(xk, 2));
+    la_vld(as, vt[2], LA_TD, TD_OFF_DATA(xk, 2));
     la_vshuf_w(as, vt[2], vt[1], vt[0]);
-    la_vst(as, vt[2], LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt[2], LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt[0]);
     gen_reg_restore_vr(as, vt[1]);
@@ -882,12 +886,12 @@ void __gen_lasx_interpret_xvpermi_d_opt(void *as, unsigned int instr)
     if (xd != xj) la_vori_b(as, xd, xj, 0);
     la_vori_b(as, vt[0], xj, 0);
 
-    la_vld(as, vt[1], LA_TP, TD_OFF_DATA(xj, 2));
+    la_vld(as, vt[1], LA_TD, TD_OFF_DATA(xj, 2));
 
     la_vshuf4i_d(as, xd,    vt[1], (imm >> 0) & 0xf);
     la_vshuf4i_d(as, vt[0], vt[1], (imm >> 4) & 0xf);
 
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt[0]);
     gen_reg_restore_vr(as, vt[1]);
@@ -914,18 +918,18 @@ void __gen_lasx_interpret_xvpermi_q_opt(void *as, unsigned int instr)
     switch (q1) {
     case 0: la_vori_b(as, vt[0], xj, 0); break;
     case 2: la_vori_b(as, vt[0], xd, 0); break;
-    case 1: la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2)); break;
-    case 3: la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2)); break;
+    case 1: la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2)); break;
+    case 3: la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2)); break;
     }
 
     switch (q0) {
     case 0: la_vori_b(as, xd, xj, 0); break;
     case 2: la_vori_b(as, xd, xd, 0); break;
-    case 1: la_vld(as, xd, LA_TP, TD_OFF_DATA(xj, 2)); break;
-    case 3: la_vld(as, xd, LA_TP, TD_OFF_DATA(xd, 2)); break;
+    case 1: la_vld(as, xd, LA_TD, TD_OFF_DATA(xj, 2)); break;
+    case 3: la_vld(as, xd, LA_TD, TD_OFF_DATA(xd, 2)); break;
     }
 
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt[0]);
 
@@ -942,7 +946,7 @@ void __gen_lasx_interpret_xvpickve2gr_d_opt(void *as, unsigned int instr)
     if (uk < 2) {
         la_vpickve2gr_d(as, rd, xj, uk & 0x1);
     } else {
-        la_ld_d(as, rd, LA_TP, TD_OFF_DATA(xj, uk));
+        la_ld_d(as, rd, LA_TD, TD_OFF_DATA(xj, uk));
     }
 
 }
@@ -958,7 +962,7 @@ void __gen_lasx_interpret_xvpickve2gr_du_opt(void *as, unsigned int instr)
     if (uk < 2) {
         la_vpickve2gr_du(as, rd, xj, uk & 0x1);
     } else {
-        la_ld_d(as, rd, LA_TP, TD_OFF_DATA(xj, uk));
+        la_ld_d(as, rd, LA_TD, TD_OFF_DATA(xj, uk));
     }
 
 }
@@ -974,7 +978,7 @@ void __gen_lasx_interpret_xvpickve2gr_w_opt(void *as, unsigned int instr)
     if (uk < 4) {
         la_vpickve2gr_w(as, rd, xj, uk & 0x3);
     } else {
-        la_ld_w(as, rd, LA_TP, TD_OFF_DATA_W(xj, uk));
+        la_ld_w(as, rd, LA_TD, TD_OFF_DATA_W(xj, uk));
     }
 
 }
@@ -990,7 +994,7 @@ void __gen_lasx_interpret_xvpickve2gr_wu_opt(void *as, unsigned int instr)
     if (uk < 4) {
         la_vpickve2gr_wu(as, rd, xj, uk & 0x3);
     } else {
-        la_ld_wu(as, rd, LA_TP, TD_OFF_DATA_W(xj, uk));
+        la_ld_wu(as, rd, LA_TD, TD_OFF_DATA_W(xj, uk));
     }
 
 }
@@ -1002,26 +1006,28 @@ void __gen_lasx_interpret_xvpickve_d_opt(void *as, unsigned int instr)
     int idx = (instr >> 10) & 0x3;
     tdlog("                 : interpret(optgen) xvpickve_d %08x \n", instr);
 
+    gen_jit_scratch_save(as);
     if (idx < 2) {
-        la_vpickve2gr_d(as, LA_RX, xj, idx);
+        la_vpickve2gr_d(as, LA_JIT_SCRATCH, xj, idx);
     } else {
         int excl_vr[] = { xd };
         int vt[1];
         gen_reg_find_free_vrs(vt, 1, excl_vr, 1);
         gen_reg_save_vr(as, vt[0]);
-        la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2));
-        la_vpickve2gr_d(as, LA_RX, vt[0], idx - 2);
+        la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2));
+        la_vpickve2gr_d(as, LA_JIT_SCRATCH, vt[0], idx - 2);
         gen_reg_restore_vr(as, vt[0]);
     }
     int excl_vr[] = { xd };
     int vt[1];
     gen_reg_find_free_vrs(vt, 1, excl_vr, 1);
     gen_reg_save_vr(as, vt[0]);
-    la_vinsgr2vr_d(as, xd, LA_RX, 0);
+    la_vinsgr2vr_d(as, xd, LA_JIT_SCRATCH, 0);
     la_vinsgr2vr_d(as, xd, LA_ZERO, 1);
     la_vxor_v(as, vt[0], vt[0], vt[0]);
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
     gen_reg_restore_vr(as, vt[0]);
+    gen_jit_scratch_restore(as);
 }
 
 void __gen_lasx_interpret_xvpickve_w_opt(void *as, unsigned int instr)
@@ -1032,16 +1038,18 @@ void __gen_lasx_interpret_xvpickve_w_opt(void *as, unsigned int instr)
     tdlog("                 : interpret(optgen) xvpickve_w %08x \n", instr);
 
 
+    gen_jit_scratch_save(as);
     if (idx < 4) {
-        la_vpickve2gr_w(as, LA_RX, xj, idx & 0x3);
+        la_vpickve2gr_w(as, LA_JIT_SCRATCH, xj, idx & 0x3);
     } else {
-        la_ld_w(as, LA_RX, LA_TP, TD_OFF_DATA_W(xj, idx));
+        la_ld_w(as, LA_JIT_SCRATCH, LA_TD, TD_OFF_DATA_W(xj, idx));
     }
     la_vinsgr2vr_d(as, xd, LA_ZERO, 0);
     la_vinsgr2vr_d(as, xd, LA_ZERO, 1);
-    la_st_d(as, LA_ZERO, LA_TP, TD_OFF_DATA(xd, 2));
-    la_st_d(as, LA_ZERO, LA_TP, TD_OFF_DATA(xd, 3));
-    la_vinsgr2vr_w(as, xd, LA_RX, 0);
+    la_st_d(as, LA_ZERO, LA_TD, TD_OFF_DATA(xd, 2));
+    la_st_d(as, LA_ZERO, LA_TD, TD_OFF_DATA(xd, 3));
+    la_vinsgr2vr_w(as, xd, LA_JIT_SCRATCH, 0);
+    gen_jit_scratch_restore(as);
 
 }
 
@@ -1059,10 +1067,10 @@ void __gen_lasx_interpret_xvrepl128vei_b_opt(void *as, unsigned int instr)
 
     gen_reg_save_vr(as, vt[0]);
 
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2));
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2));
     la_vreplvei_b(as, xd, xj, imm);
     la_vreplvei_b(as, vt[0], vt[0], imm);
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt[0]);
 
@@ -1084,10 +1092,10 @@ void __gen_lasx_interpret_xvrepl128vei_h_opt(void *as, unsigned int instr)
 
     gen_reg_save_vr(as, vt[0]);
 
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2));
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2));
     la_vreplvei_h(as, xd, xj, imm);
     la_vreplvei_h(as, vt[0], vt[0], imm);
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt[0]);
 
@@ -1107,10 +1115,10 @@ void __gen_lasx_interpret_xvrepl128vei_w_opt(void *as, unsigned int instr)
 
     gen_reg_save_vr(as, vt[0]);
 
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2));
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2));
     la_vreplvei_w(as, xd, xj, imm);
     la_vreplvei_w(as, vt[0], vt[0], imm);
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt[0]);
 
@@ -1131,7 +1139,7 @@ void __gen_lasx_interpret_xvreplgr2vr_b_opt(void *as, unsigned int instr)
 
     la_vreplgr2vr_b(as, xd, rj);
     la_vreplgr2vr_b(as, vt0, rj);
-    la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt0);
 
@@ -1154,7 +1162,7 @@ void __gen_lasx_interpret_xvreplgr2vr_h_opt(void *as, unsigned int instr)
 
     la_vreplgr2vr_h(as, xd, rj);
     la_vreplgr2vr_h(as, vt0, rj);
-    la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt0);
 
@@ -1175,7 +1183,7 @@ void __gen_lasx_interpret_xvreplgr2vr_w_opt(void *as, unsigned int instr)
 
     la_vreplgr2vr_w(as, xd, rj);
     la_vreplgr2vr_w(as, vt0, rj);
-    la_vst(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt0);
 
@@ -1191,9 +1199,9 @@ void __gen_lasx_interpret_xvreplve0_b_opt(void *as, unsigned int instr)
     gen_reg_find_free_vrs(vt, 1, excl_vr, 2);
     gen_reg_save_vr(as, vt[0]);
     la_vreplvei_b(as, xd, xj, 0);
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2));
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2));
     la_vreplvei_b(as, vt[0], xj, 0);
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
     gen_reg_restore_vr(as, vt[0]);
 }
 
@@ -1207,9 +1215,9 @@ void __gen_lasx_interpret_xvreplve0_d_opt(void *as, unsigned int instr)
     gen_reg_find_free_vrs(vt, 1, excl_vr, 2);
     gen_reg_save_vr(as, vt[0]);
     la_vreplvei_d(as, xd, xj, 0);
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2));
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2));
     la_vreplvei_d(as, vt[0], xj, 0);
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
     gen_reg_restore_vr(as, vt[0]);
 }
 
@@ -1223,9 +1231,9 @@ void __gen_lasx_interpret_xvreplve0_h_opt(void *as, unsigned int instr)
     gen_reg_find_free_vrs(vt, 1, excl_vr, 2);
     gen_reg_save_vr(as, vt[0]);
     la_vreplvei_h(as, xd, xj, 0);
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2));
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2));
     la_vreplvei_h(as, vt[0], xj, 0);
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
     gen_reg_restore_vr(as, vt[0]);
 }
 
@@ -1241,9 +1249,9 @@ void __gen_lasx_interpret_xvreplve0_q_opt(void *as, unsigned int instr)
     gen_reg_save_vr(as, vt[1]);
     la_vori_b(as, xd, xj, 0);
     la_vori_b(as, vt[0], xd, 0);
-    la_vld(as, vt[1], LA_TP, TD_OFF_DATA(xj, 2));
+    la_vld(as, vt[1], LA_TD, TD_OFF_DATA(xj, 2));
     la_vori_b(as, vt[0], vt[0], 0);
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
     gen_reg_restore_vr(as, vt[0]);
     gen_reg_restore_vr(as, vt[1]);
 }
@@ -1258,9 +1266,9 @@ void __gen_lasx_interpret_xvreplve0_w_opt(void *as, unsigned int instr)
     gen_reg_find_free_vrs(vt, 1, excl_vr, 2);
     gen_reg_save_vr(as, vt[0]);
     la_vreplvei_w(as, xd, xj, 0);
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2));
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2));
     la_vreplvei_w(as, vt[0], xj, 0);
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
     gen_reg_restore_vr(as, vt[0]);
 }
 
@@ -1294,7 +1302,7 @@ void __gen_lasx_interpret_xvst_opt(void *as, unsigned int instr)
 
     if (off >= -2048 && off <= 2047 - 16) {
         la_vst(as, xd, rj, off);
-        la_vld(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+        la_vld(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
         la_vst(as, vt0, rj, off + 16);
     } else {
         int excl_gr[] = { rj };
@@ -1304,7 +1312,7 @@ void __gen_lasx_interpret_xvst_opt(void *as, unsigned int instr)
         la_load_immediate32(as, t0, off);
         la_add_d(as, t0, rj, t0);
         la_vst(as, xd, t0, 0);
-        la_vld(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+        la_vld(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
         la_vst(as, vt0, t0, 16);
         gen_reg_restore_gr(as, t0);
     }
@@ -1326,7 +1334,7 @@ void __gen_lasx_interpret_xvstelm_b_opt(void *as, unsigned int instr)
     gen_reg_save_vr(as, vt0);
 
     if (idx >= 0x10) {
-        la_vld(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+        la_vld(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
         la_vstelm_b(as, vt0, rj, si8, idx % 16);
     } else {
         la_vstelm_b(as, xd, rj, si8, idx % 16);
@@ -1350,7 +1358,7 @@ void __gen_lasx_interpret_xvstelm_d_opt(void *as, unsigned int instr)
     gen_reg_save_vr(as, vt0);
 
     if (idx >= 0x2) {
-        la_vld(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+        la_vld(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
         la_vstelm_d(as, vt0, rj, si8 << 3, idx % 2);
     } else {
         la_vstelm_d(as, xd, rj, si8 << 3, idx % 2);
@@ -1374,7 +1382,7 @@ void __gen_lasx_interpret_xvstelm_h_opt(void *as, unsigned int instr)
     gen_reg_save_vr(as, vt0);
 
     if (idx >= 0x8) {
-        la_vld(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+        la_vld(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
         la_vstelm_h(as, vt0, rj, si8 << 1, idx % 8);
     } else {
         la_vstelm_h(as, xd, rj, si8 << 1, idx % 8);
@@ -1398,7 +1406,7 @@ void __gen_lasx_interpret_xvstelm_w_opt(void *as, unsigned int instr)
     gen_reg_save_vr(as, vt0);
 
     if (idx >= 0x4) {
-        la_vld(as, vt0, LA_TP, TD_OFF_DATA(xd, 2));
+        la_vld(as, vt0, LA_TD, TD_OFF_DATA(xd, 2));
         la_vstelm_w(as, vt0, rj, si8 << 2, idx % 4);
     } else {
         la_vstelm_w(as, xd, rj, si8 << 2, idx % 4);
@@ -1421,7 +1429,7 @@ void __gen_lasx_interpret_xvstx_opt(void *as, unsigned int instr)
 
     la_add_d(as, t0, rj, rk);
     la_vst(as, xd, t0, 0);
-    la_vld(as, xd, LA_TP, TD_OFF_DATA(xd, 2));
+    la_vld(as, xd, LA_TD, TD_OFF_DATA(xd, 2));
     la_vst(as, xd, t0, 16);
 
     gen_reg_restore_gr(as, t0);
@@ -2085,7 +2093,7 @@ void __gen_lasx_interpret_xvreplgr2vr_d_opt(void *as, unsigned int instr)
 
     la_vreplgr2vr_d(as, xd, (la_gpr_t)rj);
     la_vreplgr2vr_d(as, vt[0], (la_gpr_t)rj);
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt[0]);
 }
@@ -2105,9 +2113,9 @@ void __gen_lasx_interpret_xvinsgr2vr_d_opt(void *as, unsigned int instr)
         int vt[1];
         gen_reg_find_free_vrs(vt, 1, excl_vr, 1);
         gen_reg_save_vr(as, vt[0]);
-        la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+        la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
         la_vinsgr2vr_d(as, vt[0], (la_gpr_t)rj, idx - 2);
-        la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+        la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
         gen_reg_restore_vr(as, vt[0]);
     }
 }
@@ -2125,9 +2133,9 @@ void __gen_lasx_interpret_##name##_opt(void *as, unsigned int instr) \
     gen_reg_find_free_vrs(vt, 1, excl_vr, 2); \
     gen_reg_save_vr(as, vt[0]); \
     la_##lf(as, xd, xj, (la_gpr_t)rk); \
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2)); \
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2)); \
     la_##lf(as, vt[0], vt[0], (la_gpr_t)rk); \
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2)); \
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2)); \
     gen_reg_restore_vr(as, vt[0]); \
 }
 
@@ -2150,20 +2158,18 @@ void __gen_lasx_interpret_xvrepl128vei_d_opt(void *as, unsigned int instr)
     gen_reg_save_vr(as, vt[0]);
 
     la_vreplvei_d(as, xd, xj, imm);
-    la_vld(as, vt[0], LA_TP, TD_OFF_DATA(xj, 2));
+    la_vld(as, vt[0], LA_TD, TD_OFF_DATA(xj, 2));
     la_vreplvei_d(as, vt[0], vt[0], imm);
-    la_vst(as, vt[0], LA_TP, TD_OFF_DATA(xd, 2));
+    la_vst(as, vt[0], LA_TD, TD_OFF_DATA(xd, 2));
 
     gen_reg_restore_vr(as, vt[0]);
 }
-
-extern uint64_t tp_offset;
 
 int lasx_interpret_inst_gen(void *as, unsigned int instr, int with_prologue)
 {
     if (with_prologue) {
         la_pcaddi(as, LA_ZERO, 0);
-        la_addi_d(as, LA_TP, LA_TP, tp_offset);
+        la_td_enter(as);
     }
     int ok = 0;
     switch (instr >> 22) {
@@ -2902,7 +2908,7 @@ int lasx_interpret_inst_gen(void *as, unsigned int instr, int with_prologue)
     default: break;
     }
     if (with_prologue) {
-        la_addi_d(as, LA_TP, LA_TP, -tp_offset);
+        la_td_leave(as);
         la_jiscr0(as, 4);
     }
     return ok;

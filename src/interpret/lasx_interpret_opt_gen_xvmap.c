@@ -363,15 +363,15 @@ void __gen_lasx_interpret_xvpermi_d_opt_xvmap(void *pas, unsigned int instr)
            as source[0..1] and vj (= xj_hi) as source[2..3].
            Save xj/xj2, reload xj_lo into xj (low half) and
            xj_lo→xd2 + xj_hi→xj (high half). */
-        la_vst(as, xj,  LA_TP, TD_OFF_DATA(xj, 0));
-        la_vst(as, xj2, LA_TP, TD_OFF_DATA(xj, 2));
+        la_vst(as, xj,  LA_TD, TD_OFF_DATA(xj, 0));
+        la_vst(as, xj2, LA_TD, TD_OFF_DATA(xj, 2));
 
         la_vshuf4i_d(as, xd,    xj2, (imm >> 0) & 0xf);
-        la_vst(as, xd, LA_TP, TD_OFF_DATA(xj, 2));
-        la_vld(as, xd, LA_TP, TD_OFF_DATA(xj, 0));
+        la_vst(as, xd, LA_TD, TD_OFF_DATA(xj, 2));
+        la_vld(as, xd, LA_TD, TD_OFF_DATA(xj, 0));
         la_vshuf4i_d(as, xd,   xj2, (imm >> 4) & 0xf);
         la_vori_b(as, xd2, xd, 0);
-        la_vld(as, xd, LA_TP, TD_OFF_DATA(xj, 2));
+        la_vld(as, xd, LA_TD, TD_OFF_DATA(xj, 2));
     } else {
         la_vori_b(as, xd, xj, 0);
         la_vshuf4i_d(as, xd, xj2, (imm >> 0) & 0xf);
@@ -402,21 +402,21 @@ void __gen_lasx_interpret_xvperm_w_opt_xvmap(void *pas, unsigned int instr)
 
         if (xd != xk) {
             /* xd==xj!=xk: xk/xk2 independent, use as work regs */
-            la_vst(as, xj,  LA_TP, TD_OFF_DATA(xj, 0));
-            la_vst(as, xj2, LA_TP, TD_OFF_DATA(xj, 2));
-            la_vst(as, xk,  LA_TP, TD_OFF_DATA(xk, 0));
+            la_vst(as, xj,  LA_TD, TD_OFF_DATA(xj, 0));
+            la_vst(as, xj2, LA_TD, TD_OFF_DATA(xj, 2));
+            la_vst(as, xk,  LA_TD, TD_OFF_DATA(xk, 0));
 
             /* high half: sel=xk2->xd2, src={saved_xj2, saved_xj} */
             la_vori_b(as, xd2, xk2, 0);
-            la_vld(as, xk,  LA_TP, TD_OFF_DATA(xj, 2));
-            la_vld(as, xk2, LA_TP, TD_OFF_DATA(xj, 0));
+            la_vld(as, xk,  LA_TD, TD_OFF_DATA(xj, 2));
+            la_vld(as, xk2, LA_TD, TD_OFF_DATA(xj, 0));
             la_vshuf_w(as, xd2, xk, xk2);
 
             /* low half: sel=xk->xd, src={saved_xj2, saved_xj} */
-            la_vld(as, xk,  LA_TP, TD_OFF_DATA(xk, 0));
+            la_vld(as, xk,  LA_TD, TD_OFF_DATA(xk, 0));
             la_vori_b(as, xd, xk, 0);
-            la_vld(as, xk,  LA_TP, TD_OFF_DATA(xj, 2));
-            la_vld(as, xk2, LA_TP, TD_OFF_DATA(xj, 0));
+            la_vld(as, xk,  LA_TD, TD_OFF_DATA(xj, 2));
+            la_vld(as, xk2, LA_TD, TD_OFF_DATA(xj, 0));
             la_vshuf_w(as, xd, xk, xk2);
         } else {
             /* xd==xj==xk: all-equal.  Save xj_lo/xj_hi, low half first,
@@ -427,16 +427,16 @@ void __gen_lasx_interpret_xvperm_w_opt_xvmap(void *pas, unsigned int instr)
             gen_reg_save_vr(as, vt);
             la_vori_b(as, vt, xj, 0);
 
-            la_vst(as, xj2, LA_TP, TD_OFF_DATA(xj, 2));
+            la_vst(as, xj2, LA_TD, TD_OFF_DATA(xj, 2));
 
             la_vshuf_w(as, xd, xj2, vt);
 
-            la_vst(as, xd,  LA_TP, TD_OFF_DATA(xj, 0));
+            la_vst(as, xd,  LA_TD, TD_OFF_DATA(xj, 0));
 
-            la_vld(as, xj,  LA_TP, TD_OFF_DATA(xj, 2));
+            la_vld(as, xj,  LA_TD, TD_OFF_DATA(xj, 2));
             la_vshuf_w(as, xd2, xj, vt);
 
-            la_vld(as, xj,  LA_TP, TD_OFF_DATA(xj, 0));
+            la_vld(as, xj,  LA_TD, TD_OFF_DATA(xj, 0));
 
             gen_reg_restore_vr(as, vt);
         }
@@ -587,12 +587,14 @@ void __gen_lasx_interpret_xvpickve_d_opt_xvmap(void *pas, unsigned int instr)
     int xj2 = as->xvmap[xj];
     la_vxor_v(as, xd, xd, xd);
     la_vxor_v(as, xd2, xd2, xd2);
+    gen_jit_scratch_save(as);
     if (idx < 2) {
-        la_vpickve2gr_d(as, LA_RX, xj, idx);
+        la_vpickve2gr_d(as, LA_JIT_SCRATCH, xj, idx);
     } else {
-        la_vpickve2gr_d(as, LA_RX, xj2, idx - 2);
+        la_vpickve2gr_d(as, LA_JIT_SCRATCH, xj2, idx - 2);
     }
-    la_vinsgr2vr_d(as, xd, LA_RX, 0);
+    la_vinsgr2vr_d(as, xd, LA_JIT_SCRATCH, 0);
+    gen_jit_scratch_restore(as);
 }
 void __gen_lasx_interpret_xvpickve_w_opt_xvmap(void *pas, unsigned int instr)
 {
@@ -605,12 +607,14 @@ void __gen_lasx_interpret_xvpickve_w_opt_xvmap(void *pas, unsigned int instr)
     int xj2 = as->xvmap[xj];
     la_vxor_v(as, xd, xd, xd);
     la_vxor_v(as, xd2, xd2, xd2);
+    gen_jit_scratch_save(as);
     if (idx < 4) {
-        la_vpickve2gr_w(as, LA_RX, xj, idx);
+        la_vpickve2gr_w(as, LA_JIT_SCRATCH, xj, idx);
     } else {
-        la_vpickve2gr_w(as, LA_RX, xj2, idx - 4);
+        la_vpickve2gr_w(as, LA_JIT_SCRATCH, xj2, idx - 4);
     }
-    la_vinsgr2vr_w(as, xd, LA_RX, 0);
+    la_vinsgr2vr_w(as, xd, LA_JIT_SCRATCH, 0);
+    gen_jit_scratch_restore(as);
 }
 void __gen_lasx_interpret_xvpickve2gr_d_opt_xvmap(void *pas, unsigned int instr)
 {
@@ -1122,12 +1126,14 @@ void __gen_lasx_interpret_xvinsve0_d_opt_xvmap(void *pas, unsigned int instr)
     int imm = (instr >> 10) & 0x3;
     tdlog("                 : interpret(optgen-xvmap) xvinsve0_d %08x \\n", instr);
     int xd2 = as->xvmap[xd];
-    la_vpickve2gr_d(as, LA_RX, xj, 0);
+    gen_jit_scratch_save(as);
+    la_vpickve2gr_d(as, LA_JIT_SCRATCH, xj, 0);
     if (imm < 2) {
-        la_vinsgr2vr_d(as, xd, LA_RX, imm);
+        la_vinsgr2vr_d(as, xd, LA_JIT_SCRATCH, imm);
     } else {
-        la_vinsgr2vr_d(as, xd2, LA_RX, imm - 2);
+        la_vinsgr2vr_d(as, xd2, LA_JIT_SCRATCH, imm - 2);
     }
+    gen_jit_scratch_restore(as);
 }
 
 void __gen_lasx_interpret_xvinsve0_w_opt_xvmap(void *pas, unsigned int instr)
@@ -1138,12 +1144,14 @@ void __gen_lasx_interpret_xvinsve0_w_opt_xvmap(void *pas, unsigned int instr)
     int imm = (instr >> 10) & 0x7;
     tdlog("                 : interpret(optgen-xvmap) xvinsve0_w %08x \\n", instr);
     int xd2 = as->xvmap[xd];
-    la_vpickve2gr_w(as, LA_RX, xj, 0);
+    gen_jit_scratch_save(as);
+    la_vpickve2gr_w(as, LA_JIT_SCRATCH, xj, 0);
     if (imm < 4) {
-        la_vinsgr2vr_w(as, xd, LA_RX, imm);
+        la_vinsgr2vr_w(as, xd, LA_JIT_SCRATCH, imm);
     } else {
-        la_vinsgr2vr_w(as, xd2, LA_RX, imm - 4);
+        la_vinsgr2vr_w(as, xd2, LA_JIT_SCRATCH, imm - 4);
     }
+    gen_jit_scratch_restore(as);
 }
 
 void __gen_lasx_interpret_xvldi_opt_xvmap(void *pas, unsigned int instr)

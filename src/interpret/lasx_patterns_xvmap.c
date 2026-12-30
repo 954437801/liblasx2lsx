@@ -122,28 +122,50 @@ static int branch_target(unsigned int *p, int pc_idx, int instr_idx)
     return instr_idx + offset / 4;
 }
 
+/* ==== BEGIN fn=scan_readable ==== */
+/* Decide whether p[idx] may be dereferenced.  When the runtime recorded the
+ * mapped window of the faulting pc (thread_data_t.code_lo/hi), reads are
+ * clamped to it; otherwise fall back to the scan window.  This guards the
+ * loop scanner against words beyond the real code (ELF metadata, other
+ * segments) and wild branch targets. */
+static int scan_readable(unsigned int *p, int idx)
+{
+    unsigned long a = (unsigned long)(p + idx);
+    thread_data_t *td = (thread_data_t *)thread_data_get();
+    if (td && td->code_hi)
+        return a >= td->code_lo && a + sizeof(unsigned int) <= td->code_hi;
+    return idx >= -MAX_LOOP_INSN && idx < MAX_LOOP_INSN;
+}
+/* ==== END fn=scan_readable ==== */
+
+/* ==== BEGIN fn=detect_loop_range ==== */
 int detect_loop_range(unsigned int *p, int *loop_start, int *loop_end)
 {
     int limit = MAX_LOOP_INSN;
 
     for (int i = 0; i < limit; i++) {
-        unsigned int insn = p[i];
+        unsigned int insn;
+        if (!scan_readable(p, i))
+            return 0;
+        insn = p[i];
         if (!is_branch(insn))
             continue;
 
         int target = branch_target(p, 0, i);
 
         if (target > 0) {
-            if (i == 0 && is_cond_branch(p[0]))
+            if (i == 0 && is_cond_branch(insn))
                 continue;
             return 0;
         }
 
         if (target <= 0) {
-            if ((insn >> 26) == OPCODE_B && is_cond_branch(p[target])) {
+            if (i + 1 - target > MAX_LOOP_INSN)
+                return 0;
+            if ((insn >> 26) == OPCODE_B && scan_readable(p, target) && is_cond_branch(p[target])) {
                 int has_branch = 0;
                 for (int k = target + 1; k < i; k++) {
-                    if (is_branch(p[k])) {
+                    if (!scan_readable(p, k) || is_branch(p[k])) {
                         has_branch = 1;
                         break;
                     }
@@ -161,7 +183,7 @@ int detect_loop_range(unsigned int *p, int *loop_start, int *loop_end)
             if (is_cond_branch(insn)) {
                 int has_branch = 0;
                 for (int k = target; k < i; k++) {
-                    if (is_branch(p[k])) {
+                    if (!scan_readable(p, k) || is_branch(p[k])) {
                         has_branch = 1;
                         break;
                     }
@@ -228,8 +250,6 @@ int check_xvmap_feasibility(unsigned int *p, int loop_len,
 
 #include "lasx_interpret_opt_reg.h"
 
-extern uint64_t tp_offset;
-
 void *generate_xvmap_loop(lagoon_assembler_t *as, unsigned int *p,
                                     int loop_start, int loop_len, uint32_t xvuse,
                                     uint32_t xv_insn_mask[4])
@@ -248,14 +268,14 @@ void *generate_xvmap_loop(lagoon_assembler_t *as, unsigned int *p,
     void *jit_entry = la_get_cursor(as);
 
     la_pcaddi(as, LA_ZERO, 0);
-    la_addi_d(as, LA_TP, LA_TP, tp_offset);
+    la_td_enter(as);
 
     as->xvmapped = 1;
     if (lasx_build_xvmap((int32_t)xvuse, as->xvmap)) {
         as->cursor = save_cursor;
         as->xvmapped = 0;
         assert(0 && "xvmap VR allocation failed");
-        la_addi_d(as, LA_TP, LA_TP, -tp_offset);
+        la_td_leave(as);
         return NULL;
     }
 
@@ -355,7 +375,7 @@ void *generate_xvmap_loop(lagoon_assembler_t *as, unsigned int *p,
     __gen_xvmap_epilogue(as, as->xvmap);
 
     int exit_offset = loop_len * 4;
-    la_addi_d(as, LA_TP, LA_TP, -tp_offset);
+    la_td_leave(as);
     la_jiscr0(as, exit_offset);
 
     as->xvmapped = 0;
@@ -528,8 +548,8 @@ void __gen_xvmap_prologue(void *as, int *map)
     for(i = 0; i < 32; ++i) {
         r = map[i];
         if (r >= 0) {
-            la_vst(as, r, LA_TP, TD_OFF_DATA(r, 0));
-            la_vld(as, r, LA_TP, TD_OFF_DATA(i, 2));
+            la_vst(as, r, LA_TD, TD_OFF_DATA(r, 0));
+            la_vld(as, r, LA_TD, TD_OFF_DATA(i, 2));
         }
     }
 }
@@ -540,19 +560,18 @@ void __gen_xvmap_epilogue(void *as, int *map)
     for(i = 0; i < 32; ++i) {
         r = map[i];
         if (r >= 0) {
-            la_vst(as, r, LA_TP, TD_OFF_DATA(i, 2));
-            la_vld(as, r, LA_TP, TD_OFF_DATA(r, 0));
+            la_vst(as, r, LA_TD, TD_OFF_DATA(i, 2));
+            la_vld(as, r, LA_TD, TD_OFF_DATA(r, 0));
         }
     }
 }
 
+/* Caller must hold interpret_lock. */
 bool __lasx_emu_create_interpret_fragment(ucontext_t *uc,
         unsigned long pc_start, int range, int fi)
 {
     if (interpreter == NULL) return false;
     if (!lasx_interpret_frag_opt) return false;
-
-    interpret_lock();
 
     unsigned long pc = pc_start;
     unsigned int *p = (void*)pc;
@@ -563,7 +582,7 @@ bool __lasx_emu_create_interpret_fragment(ucontext_t *uc,
 retry:
     la_init_assembler(&as, entry, 0x1000);
     la_pcaddi(&as, LA_ZERO, 0);
-    la_addi_d(&as, LA_TP, LA_TP, tp_offset);
+    la_td_enter(&as);
 
 //    printf("%s:%d range %d at %p\n", __func__, __LINE__, range, entry);
 
@@ -619,7 +638,7 @@ retry:
     }
 
 done:
-    la_addi_d(&as, LA_TP, LA_TP, -tp_offset);
+    la_td_leave(&as);
     la_jiscr0(&as, n * 4);
 
     if (n) {
@@ -639,8 +658,6 @@ done:
                 + la_get_inst_count(&as) * 4);
     }
 
-    interpret_unlock();
-
     return (n != 0);
 }
 
@@ -652,10 +669,18 @@ bool lasx_emu_create_interpret_fragment(ucontext_t *uc)
     unsigned long pc_start = 0;
     int i = 0;
 
+    if (interpreter == NULL) return false;
     if (!lasx_interpret_frag_opt) return false;
 
+    /* Serialize dladdr() (/proc/self/maps + shared static filename buffer)
+     * and the frags[] created bitmap update across threads. */
+    interpret_lock();
+
     Dl_info info;
-    if (dladdr((void*)pc, &info) == 0) return false;
+    if (dladdr((void*)pc, &info) == 0) {
+        interpret_unlock();
+        return false;
+    }
     base = (unsigned long)info.dli_fbase;
     addr = pc - base;
 
@@ -664,21 +689,25 @@ bool lasx_emu_create_interpret_fragment(ucontext_t *uc)
             strstr(info.dli_fname, frags[i].libname) != NULL &&
             frags[i].start <= addr && addr <= frags[i].end)
         {
+            bool ok = false;
             frags[i].created = 1;
             int range = (frags[i].end + 0x4 - frags[i].start) >> 2;
             pc_start = frags[i].start + base;
             if (*((unsigned int*)pc_start) == frags[i].instr_start) {
 //                printf("%s:%d [%s] at %p : pc %lx\n", __func__, __LINE__,
 //                        info.dli_fname, info.dli_fbase, pc);
-                __lasx_emu_create_interpret_fragment(uc, pc_start, range - 1, i);
-                return true;
+                ok = __lasx_emu_create_interpret_fragment(uc, pc_start, range - 1, i);
+                if (!ok)
+                    frags[i].created = 0;
             } else {
                 frags[i].created = 2;
-                return false;
             }
+            interpret_unlock();
+            return ok;
         }
         i += 1;
     }
 
+    interpret_unlock();
     return false;
 }

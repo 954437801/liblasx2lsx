@@ -33,6 +33,14 @@ typedef struct thread_data {
 #ifdef LASX_PROFILE
     void *jit_log_file;
 #endif
+    /* [code_lo, code_hi)：orig_pc 所在可执行映射的边界（内核 find_vma 提供），
+     * 供循环扫描器钳制代码读取范围；0 = 未知（退化为窗口钳制）。 */
+    unsigned long code_lo;
+    unsigned long code_hi;
+    /* JIT 临时 GPR 保存槽：xvpickve/xvinsve0 等向量<->GPR 桥接指令需要
+     * 一个临时 GPR，而 $r21 已作为 thread_data 基址（LA_TD），故用本槽
+     * 保存/恢复被临时占用的用户 GPR。 */
+    unsigned long long jit_scratch;
 } thread_data_t;
 
 /*

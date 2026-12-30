@@ -39,10 +39,10 @@
 extern int lasx_interpret_frag_opt;
 
 //static pthread_mutex_t imutex = PTHREAD_MUTEX_INITIALIZER;
-static int asdasd;
+static volatile int asdasd;
 void interpret_lock(void)
 {
-    int *mem = &asdasd;
+    int *mem = (int *)&asdasd;
     __asm__ volatile(
             "1:\n\r"
             "ori $t1, $zero, 0x1\n\r"
@@ -54,9 +54,9 @@ void interpret_lock(void)
 }
 void interpret_unlock(void)
 {
-     __asm__ volatile("dbar 0\n\r":::);
+    __asm__ volatile("dbar 0\n\r" ::: "memory");
     asdasd = 0;
-     __asm__ volatile("dbar 0\n\r":::);
+    __asm__ volatile("dbar 0\n\r" ::: "memory");
 }
 
 
@@ -140,7 +140,6 @@ bool lasx_emu_create_interpret(ucontext_t *uc, unsigned int instr)
 
 
 extern int lasx_interpret_mode;
-extern uint64_t tp_offset;
 
 bool lasx_emu_create_interpret_block(ucontext_t *uc)
 {
@@ -167,7 +166,7 @@ bool lasx_emu_create_interpret_block(ucontext_t *uc)
         }
     }
 
-    la_addi_d(&as, LA_TP, LA_TP, tp_offset);
+    la_td_enter(&as);
 
     /* ===== Phase 2: Translation ===== */
     int block_pidx = profile_emit(&as, entry, pc, PROFILE_NONE) ? profile_current_pidx() : 0;
@@ -239,7 +238,7 @@ bool lasx_emu_create_interpret_block(ucontext_t *uc)
     }
 
     /* ===== Phase 3: Finalize ===== */
-    la_addi_d(&as, LA_TP, LA_TP, -tp_offset);
+    la_td_leave(&as);
     if (n) {
         la_jiscr0(&as, n * 4);
         profile_set(block_pidx, usedef_succeeded ? PROFILE_USEDEF : PROFILE_BLOCK, n);
