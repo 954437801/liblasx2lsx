@@ -566,7 +566,9 @@ deb-dkms: kmod-rt
 	cp kmod/Makefile kmod/Kbuild kmod/lasx_kproto.h kmod/lasx_entry_compat.h \
 		kmod/lasx_rt_meta.h \
 		kmod/lasx_rt.bin kmod/lasx_rt_blob.S kmod/lasx_entry.S kmod/lasx2lsx_kmod.c \
+		kmod/dkms.post_install \
 		debian/pkg-dkms/$(DKMS_SRC_SUBDIR)/
+	chmod 0755 debian/pkg-dkms/$(DKMS_SRC_SUBDIR)/dkms.post_install
 	cp kmod/lasx2lsx.service debian/pkg-dkms/usr/lib/systemd/system/
 	cp debian/copyright debian/pkg-dkms/usr/share/doc/liblasx2lsx-dkms/copyright
 	sed '1s/([^)]*)/($(DEB_VERSION))/' debian/changelog \
@@ -582,6 +584,8 @@ deb-dkms: kmod-rt
 		> debian/pkg-dkms/DEBIAN/prerm
 	chmod 0755 debian/pkg-dkms/DEBIAN/postinst debian/pkg-dkms/DEBIAN/prerm
 	echo "$(if $(filter loong64,$(DEB_ARCH)),new,old)" > debian/pkg-dkms/$(DKMS_SRC_SUBDIR)/world
+	test -x debian/pkg-dkms/$(DKMS_SRC_SUBDIR)/dkms.post_install
+	grep -q '^POST_INSTALL="dkms.post_install ' debian/pkg-dkms/$(DKMS_SRC_SUBDIR)/dkms.conf
 	dpkg-deb --root-owner-group --build -Zxz debian/pkg-dkms $(DEB_DKMS_PKG)
 	rm -rf debian/pkg-dkms
 	@echo "Package: $(DEB_DKMS_PKG)"
