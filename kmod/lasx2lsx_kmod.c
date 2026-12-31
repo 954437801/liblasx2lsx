@@ -1210,13 +1210,24 @@ static int redirect_to_lasx_rt(struct pt_regs* regs, struct lasx_mm_ctx* mctx, u
             code_lo = c_lo;
             code_hi = c_hi;
         } else {
-            mmap_read_lock(current->mm);
-            vma = find_vma(current->mm, regs->csr_era);
-            if (vma && vma->vm_start <= regs->csr_era) {
-                code_lo = (u64)vma->vm_start;
-                code_hi = (u64)vma->vm_end;
+            {
+                struct mm_struct* mm = current->mm;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+                mmap_read_lock(mm);
+#else
+                down_read(&mm->mmap_sem);
+#endif
+                vma = find_vma(mm, regs->csr_era);
+                if (vma && vma->vm_start <= regs->csr_era) {
+                    code_lo = (u64)vma->vm_start;
+                    code_hi = (u64)vma->vm_end;
+                }
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+                mmap_read_unlock(mm);
+#else
+                up_read(&mm->mmap_sem);
+#endif
             }
-            mmap_read_unlock(current->mm);
             if (code_hi) {
                 WRITE_ONCE(mctx->win_lo, code_lo);
                 WRITE_ONCE(mctx->win_hi, code_hi);
@@ -1234,10 +1245,17 @@ static int redirect_to_lasx_rt(struct pt_regs* regs, struct lasx_mm_ctx* mctx, u
     regs->regs[3] = tctx_uaddr + LASX_STACK_TOP_OFF;
     regs->csr_era = mctx->rt_base;
 
-    /* Keep the thread.lbt SCR2 snapshot coherent with the hardware $scr2 that
+    /* Keep the thread SCR2 snapshot coherent with the hardware $scr2 that
      * the runtime binds, so any later _restore_lbt() (e.g. lazy own_lbt after a
-     * context switch) resumes with the correct thread-data pointer. */
+     * context switch) resumes with the correct thread-data pointer.  The
+     * layout differs per kernel line: vendor 4.19 and mainline 6.6+ keep it in
+     * thread.lbt (struct loongarch_lbt), while vendor 5.4 and mainline
+     * 5.19..6.5 keep top-level thread.scr2. */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0) || LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
     current->thread.lbt.scr2 = tctx_uaddr + LASX_TD_OFFSET;
+#else
+    current->thread.scr2 = tctx_uaddr + LASX_TD_OFFSET;
+#endif
     return 0;
 }
 /* ==== END fn=redirect_to_lasx_rt ==== */
