@@ -182,6 +182,7 @@ sudo dpkg -i liblasx2lsx-dkms_<ver>+<YYYYMMDD>.git<gitshort>_<架构>.deb
 ```
 
 > 银河麒麟 V11（kysec/ostree）需在维护模式安装并处理 kysec 标签，详见 [doc/kylin_v11_dkms.md](doc/kylin_v11_dkms.md)。
+> 旧世界老内核（麒麟 V10 SP1 / UOS 20 4.19）的兼容说明与验证见 [doc/old_world_dkms.md](doc/old_world_dkms.md)。
 
 可通过 sysfs 动态调整翻译模式或查看运行统计：
 
@@ -248,6 +249,7 @@ random_test/          # 随机测试框架（703 条指令）
 doc/
 ├── development.md             # 开发者文档：架构、调试、改进方向
 ├── kylin_v11_dkms.md          # 银河麒麟 V11 DKMS/kysec 安装与内核升级
+├── old_world_dkms.md          # 旧世界老内核（麒麟 V10 / UOS 20）DKMS 兼容与验证
 ├── ohos_kernel_integration.md # OpenHarmony 内核内建集成
 ├── kmod_musl_probe.md         # kmod + musl 指令探针与调试
 └── ...                        # 其他技术文档
@@ -259,6 +261,7 @@ doc/
 
 - [doc/development.md](doc/development.md) — 开发者文档
 - [doc/kylin_v11_dkms.md](doc/kylin_v11_dkms.md) — 银河麒麟 V11 安装与内核升级
+- [doc/old_world_dkms.md](doc/old_world_dkms.md) — 旧世界老内核（麒麟 V10 / UOS 20）DKMS 兼容与验证
 - [doc/ohos_kernel_integration.md](doc/ohos_kernel_integration.md) — OpenHarmony 内核内建集成
 - [doc/kmod_musl_probe.md](doc/kmod_musl_probe.md) — kmod + musl 探针与调试
 

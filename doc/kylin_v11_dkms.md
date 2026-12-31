@@ -98,5 +98,6 @@ env -i ./test_lasx_regs
 
 - 内核模块原理与兼容性见 [README.md](../README.md) 的按需加载内核模块章节与
   [development.md](development.md)；
+- 旧世界老内核（麒麟 V10 / UOS 20）DKMS 兼容见 [old_world_dkms.md](old_world_dkms.md)；
 - kmod 探针与 musl 调试见 [kmod_musl_probe.md](kmod_musl_probe.md)；
 - OpenHarmony 内建集成见 [ohos_kernel_integration.md](ohos_kernel_integration.md)。

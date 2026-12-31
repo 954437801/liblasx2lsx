@@ -185,6 +185,7 @@ sudo dpkg -i liblasx2lsx-dkms_<ver>+<YYYYMMDD>.git<gitshort>_<arch>.deb
 ```
 
 > Kylin V11 (kysec/ostree) requires installation in maintain mode and kysec label handling; see [doc/kylin_v11_dkms.md](doc/kylin_v11_dkms.md) for details.
+> For old-world kernels (Kylin V10 SP1 / UOS 20 4.19), see [doc/old_world_dkms.md](doc/old_world_dkms.md) for DKMS compatibility and verification.
 
 Runtime JIT tuning and observability via sysfs:
 
@@ -251,6 +252,7 @@ random_test/          # Random test framework (703 instructions)
 doc/
 ├── development.md             # Developer docs: architecture, debugging, improvements
 ├── kylin_v11_dkms.md          # Kylin V11 DKMS/kysec install and kernel upgrades
+├── old_world_dkms.md          # Old-world kernels (Kylin V10 / UOS 20) DKMS compatibility and verification
 ├── ohos_kernel_integration.md # OpenHarmony built-in kernel integration
 ├── kmod_musl_probe.md         # kmod + musl instruction probes and debugging
 └── ...                        # Other technical docs
@@ -262,6 +264,7 @@ Architecture details, debugging guide, and known bug patterns:
 
 - [doc/development.md](doc/development.md) — Development documentation
 - [doc/kylin_v11_dkms.md](doc/kylin_v11_dkms.md) — Kylin V11 installation and kernel upgrades
+- [doc/old_world_dkms.md](doc/old_world_dkms.md) — Old-world kernels (Kylin V10 / UOS 20) DKMS compatibility and verification
 - [doc/ohos_kernel_integration.md](doc/ohos_kernel_integration.md) — OpenHarmony built-in kernel integration
 - [doc/kmod_musl_probe.md](doc/kmod_musl_probe.md) — kmod + musl probes and debugging
 
